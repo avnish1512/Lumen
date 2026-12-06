@@ -202,6 +202,7 @@ import {
   fetchAdultEmbedCatalog,
   fetchAdultEmbedRelated,
   fetchAdultEmbedCategories,
+  fetchAdultEmbedResolvedPlayer,
   prefetchAdultEmbedCatalog,
   adultEmbedToMovie,
 } from './adultembed-api'
@@ -9997,6 +9998,39 @@ function WatchScreen({
 
   const [phubRelated, setPhubRelated] = useState<Movie[]>([])
   const [resolvedPhubEmbed, setResolvedPhubEmbed] = useState<string | undefined>(movie.embedUrl)
+  const [adultEmbedHost, setAdultEmbedHost] = useState<'auto' | 'pornalizer.app' | 'adultembed.com'>('auto')
+  const [resolvedAdultEmbedUrl, setResolvedAdultEmbedUrl] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    setAdultEmbedHost('auto')
+    setResolvedAdultEmbedUrl(undefined)
+  }, [movie.id])
+
+  useEffect(() => {
+    if (!isAdultEmbedVideo) {
+      setResolvedAdultEmbedUrl(undefined)
+      return
+    }
+    const cleanId = (movie.hentaiSlug || movie.id).replace(/^ae-/, '').trim()
+    if (adultEmbedHost !== 'auto') {
+      setResolvedAdultEmbedUrl(`https://${adultEmbedHost}/player/embed/${encodeURIComponent(cleanId)}/`)
+      return
+    }
+    let active = true
+    const controller = new AbortController()
+    void fetchAdultEmbedResolvedPlayer(cleanId, controller.signal).then((resolved) => {
+      if (!active || !resolved) return
+      if (resolved.directVideoUrl) {
+        setResolvedAdultEmbedUrl(resolved.directVideoUrl)
+      } else if (resolved.embedUrl) {
+        setResolvedAdultEmbedUrl(resolved.embedUrl)
+      }
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [isAdultEmbedVideo, movie.id, movie.hentaiSlug, adultEmbedHost])
 
   useEffect(() => {
     if (!isPhubVideo) {
@@ -10364,9 +10398,11 @@ function WatchScreen({
       streamLanguage: language,
       embedUrl: isPhubVideo
         ? (resolvedPhubEmbed || movie.embedUrl)
-        : (isJavVideo || isAdultEmbedVideo || isHentai ? movie.embedUrl : undefined),
+        : isAdultEmbedVideo
+          ? (resolvedAdultEmbedUrl || movie.embedUrl)
+          : (isJavVideo || isHentai ? movie.embedUrl : undefined),
     }),
-    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, isPhubVideo, isJavVideo, isAdultEmbedVideo, isHentai],
+    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultEmbedUrl, isPhubVideo, isJavVideo, isAdultEmbedVideo, isHentai],
   )
 
   // Playback position resume & sync
@@ -10515,7 +10551,7 @@ function WatchScreen({
   const opensExternally = activeProviderId === 'multiembed-vip'
   // Direct HLS (.m3u8) sources play in a native <video> via hls.js; everything
   // else is an embed player and stays in the iframe.
-  const isHlsStream = /\.m3u8(\?|#|$)/i.test(rawStreamUrl)
+  const isHlsStream = /\.(m3u8|mp4|webm|mov)(\?|#|$)/i.test(rawStreamUrl)
 
   const fallbackWatchSeasons = useMemo(() => {
     if (isAnimeMovie && watchAnimeSeasons.length > 0) {
@@ -11498,12 +11534,13 @@ function WatchScreen({
               activeProviderId === 'phubplay' ||
               activeProviderId === 'upload18' ||
               activeProviderId === 'apijav' ||
-              activeProviderId === 'eporner'
+              activeProviderId === 'eporner' ||
+              activeProviderId === 'adultembed'
               ? 'origin'
               : 'no-referrer'
           }
           sandbox={
-            streamSandboxEnabled && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner'
+            streamSandboxEnabled && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed'
               ? 'allow-forms allow-presentation allow-same-origin allow-scripts'
               : undefined
           }
@@ -11762,7 +11799,26 @@ function WatchScreen({
                                 return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
                               })
 
-                  return filteredOptions.map((provider) => {
+                  const mirrorSwitcher = isAdultEmbedVideo ? (
+                    <div key="ae-mirror-switch" className="server-option-wrapper">
+                      <button
+                        className={`server-option${adultEmbedHost === 'adultembed.com' ? ' active' : ''}`}
+                        type="button"
+                        title="Switch PHub 1 player host between Pornalizer and AdultEmbed Mirror"
+                        onClick={() =>
+                          setAdultEmbedHost((prev) =>
+                            prev === 'adultembed.com' ? 'pornalizer.app' : 'adultembed.com',
+                          )
+                        }
+                      >
+                        <span className="provider-logo">M2</span>
+                        <span className="provider-name">
+                          {adultEmbedHost === 'adultembed.com' ? 'Mirror Active' : 'Switch Mirror'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null
+                  const rendered = filteredOptions.map((provider) => {
                     const isActive = provider.id === activeProviderId
                     const isStarred = provider.id === starredServer
                     const isDisabled = disabledList.includes(provider.id)
@@ -11849,6 +11905,7 @@ function WatchScreen({
                       </div>
                     )
                   })
+                  return mirrorSwitcher ? [...rendered, mirrorSwitcher] : rendered
                 })()}
               </div>
             )}
@@ -15870,9 +15927,15 @@ function LiveMatchCard({
           />
         ) : (
           <span className="livetv-match-badges">
-            {home?.badge && <img src={liveBadgeUrl(home.badge)} alt={home?.name ? `${home.name} badge` : 'Home team'} loading="lazy" />}
-            <span className="livetv-match-vs">vs</span>
-            {away?.badge && <img src={liveBadgeUrl(away.badge)} alt={away?.name ? `${away.name} badge` : 'Away team'} loading="lazy" />}
+            {home?.badge || away?.badge ? (
+              <>
+                {home?.badge && <img src={liveBadgeUrl(home.badge)} alt={home?.name ? `${home.name} badge` : 'Home team'} loading="lazy" />}
+                <span className="livetv-match-vs">vs</span>
+                {away?.badge && <img src={liveBadgeUrl(away.badge)} alt={away?.name ? `${away.name} badge` : 'Away team'} loading="lazy" />}
+              </>
+            ) : (
+              <span className="livetv-match-vs">{match.category || 'LIVE TV'}</span>
+            )}
           </span>
         )}
         {isLiveNow && <span className="livetv-card-live">● LIVE</span>}

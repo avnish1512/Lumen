@@ -683,6 +683,63 @@ export async function fetchAdultEmbedCategories(): Promise<AdultEmbedCategoryPil
   }
 }
 
+export interface AdultEmbedResolvedPlayerResult {
+  ok: boolean
+  videoId: string
+  embedUrl: string
+  fallbackEmbedUrl: string
+  directVideoUrl: string | null
+  upstreamUrl: string | null
+  activeHost: 'pornalizer.app' | 'adultembed.com'
+}
+
+const resolvedPlayerCache = new Map<
+  string,
+  { data: AdultEmbedResolvedPlayerResult; timestamp: number }
+>()
+
+export async function fetchAdultEmbedResolvedPlayer(
+  videoId: number | string,
+  signal?: AbortSignal,
+): Promise<AdultEmbedResolvedPlayerResult | null> {
+  const cleanId = String(videoId).replace(/^ae-/, '').trim()
+  if (!cleanId) return null
+
+  const cached = resolvedPlayerCache.get(cleanId)
+  if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) {
+    return cached.data
+  }
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 5000)
+  const onExternalAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  try {
+    const res = await fetch(
+      `/api/adultembed?action=resolve-player&id=${encodeURIComponent(cleanId)}`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+    if (!res.ok) return null
+    const data = (await res.json()) as AdultEmbedResolvedPlayerResult
+    if (data && data.embedUrl) {
+      resolvedPlayerCache.set(cleanId, { data, timestamp: Date.now() })
+      return data
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeoutId)
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort)
+    }
+  }
+}
+
 export function prefetchAdultEmbedCatalog(): void {
   if (typeof window === 'undefined') return
   void fetchAdultEmbedCatalog({ sort: 'popular', orientation: 'all', page: 1 }).catch(() => { })

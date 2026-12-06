@@ -81,10 +81,11 @@ export function HlsPlayer({
       onError?.(message)
     }
 
-    // Safari / iOS play HLS natively — no hls.js needed there.
-    const canPlayNative = video.canPlayType('application/vnd.apple.mpegurl')
+    // Safari / iOS play HLS natively, and direct MP4/WebM/MOV files play via native <video>.
+    const isDirectVideo = /\.(mp4|webm|mov)(\?|#|$)/i.test(src)
+    const canPlayNative = isDirectVideo || Boolean(video.canPlayType('application/vnd.apple.mpegurl'))
 
-    if (!Hls.isSupported()) {
+    if (isDirectVideo || !Hls.isSupported()) {
       if (canPlayNative) {
         video.src = src
         video.addEventListener('loadedmetadata', applyStartTime, { once: true })
