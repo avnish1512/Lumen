@@ -98,10 +98,6 @@ import {
   resolveAdultEmbedApiKey,
 } from './_lib/adultembed-core.js'
 import {
-  proxyAdultSectionRequest,
-  resolveAdultSectionApiKey,
-} from './_lib/adult-core.js'
-import {
   handlePhub4Webhook,
   proxyPhub4Request,
 } from './_lib/phub4-core.js'
@@ -753,39 +749,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     })
     res.setHeader('Cache-Control', 'no-store')
     res.status(result.status).json(result.data)
-    return
-  }
-
-  // ---- adult (Adult Section browse/v1 API proxy for Lord section) ----
-  if (kind === 'adult') {
-    const queryParams = new URLSearchParams()
-    for (const [k, v] of Object.entries(req.query)) {
-      if (k === 'kind' || v === undefined) continue
-      const single = Array.isArray(v) ? v[0] : v
-      if (single !== undefined && single !== '') {
-        queryParams.set(k, String(single))
-      }
-    }
-    try {
-      const originHeader = Array.isArray(req.headers?.origin)
-        ? req.headers.origin[0]
-        : req.headers?.origin
-      const bodyData = req.method === 'POST' ? parseBody(req) : undefined
-      const result = await proxyAdultSectionRequest({
-        searchParams: queryParams,
-        apiKey: resolveAdultSectionApiKey(env),
-        siteUrl: originHeader || undefined,
-        body: bodyData,
-        timeoutMs: 4500,
-      })
-      res.setHeader('Cache-Control', result.cacheControl)
-      res.status(result.status).json(result.data)
-    } catch (error) {
-      res.status(502).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Could not reach Adult API.',
-      })
-    }
     return
   }
 

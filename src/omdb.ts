@@ -777,18 +777,15 @@ export function normalizeMovie(movie: Partial<Movie> | null | undefined): Movie 
     movie.id?.startsWith('phub') ||
     movie.id?.startsWith('jav-') ||
     movie.id?.startsWith('ae-') ||
-    movie.id?.startsWith('adult-') ||
     movie.id?.startsWith('hentaiocean-') ||
     movie.label === 'PHub' ||
     movie.label === 'PHub 1' ||
     movie.label === 'PHub 2' ||
     movie.label === 'PHub 3' ||
     movie.label === 'PHub 4' ||
-    movie.label === 'Adult' ||
     movie.label === 'JAV' ||
     movie.label === 'AdultEmbed' ||
     movie.type === 'AdultEmbed Video' ||
-    movie.type === 'Adult Video' ||
     movie.type === 'PHub 1 Video' ||
     movie.type === 'PHub 4 Video' ||
     movie.isJav ||

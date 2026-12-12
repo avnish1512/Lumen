@@ -270,7 +270,7 @@ export async function resolveAdultEmbedPlayer(
   rawId: string,
   timeoutMs = 4200,
 ): Promise<AdultEmbedResolvedPlayer> {
-  const cleanId = rawId.replace(/^adult-|^ae-/, '').trim()
+  const cleanId = rawId.replace(/^ae-/, '').trim()
   const primary = await inspectAndResolveEmbedHost('pornalizer.app', cleanId, timeoutMs)
   if (primary.healthy && primary.directVideoUrl) {
     return {

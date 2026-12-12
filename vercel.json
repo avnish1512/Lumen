@@ -57,7 +57,6 @@
     { "source": "/api/phub", "destination": "/api/hub?kind=phub" },
     { "source": "/api/eporner", "destination": "/api/hub?kind=eporner" },
     { "source": "/api/xvid", "destination": "/api/hub?kind=xvid" },
-    { "source": "/api/adult", "destination": "/api/hub?kind=adult" },
     { "source": "/api/adultembed", "destination": "/api/hub?kind=adultembed" },
     { "source": "/api/phub4", "destination": "/api/hub?kind=phub4" },
     { "source": "/api/phub4-webhook", "destination": "/api/hub?kind=phub4-webhook" },

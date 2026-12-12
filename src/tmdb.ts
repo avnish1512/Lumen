@@ -40,7 +40,6 @@ export type StreamProvider =
   | 'eporner'
   | 'adultembed'
   | 'phub4'
-  | 'adult'
 
 export function isStreamProvider(value: string | null | undefined): value is StreamProvider {
   return (
@@ -73,8 +72,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'upload18' ||
     value === 'eporner' ||
     value === 'adultembed' ||
-    value === 'phub4' ||
-    value === 'adult'
+    value === 'phub4'
   )
 }
 
@@ -346,12 +344,6 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'PHub 4',
     logo: 'PH4',
     description: 'PHub 4 · 4K Video Library',
-  },
-  {
-    id: 'adult',
-    name: 'Adult',
-    logo: 'AD',
-    description: 'Adult · Full HD & Signed Mirror Player',
   },
 ]
 
@@ -1169,22 +1161,6 @@ export function buildStreamUrl(
     }
     const cleanSlug = movie.hentaiSlug?.replace(/^phub3-/, '') || movie.id.replace(/^phub3-/, '')
     return `https://www.eporner.com/embed/${cleanSlug}/`
-  }
-
-  // 1a2. Explicit Adult section videos (`adult-*`)
-  if (
-    !movie.tmdbId &&
-    (movie.label === 'Adult' ||
-      movie.type === 'Adult Video' ||
-      movie.id.startsWith('adult-') ||
-      (movie.hentaiSlug && movie.hentaiSlug.startsWith('adult-')) ||
-      provider === 'adult')
-  ) {
-    if (movie.embedUrl) {
-      return movie.embedUrl
-    }
-    const cleanSlug = (movie.hentaiSlug || movie.id).replace(/^adult-/, '')
-    return `https://adultembed.com/player/embed/${encodeURIComponent(cleanSlug)}/`
   }
 
   // 1a2. Explicit PHub 4 videos (`phub4-*`)
