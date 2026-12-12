@@ -2,12 +2,12 @@ import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_PHUB4_PRIMARY_KEY,
-  DEFAULT_PHUB4_SECONDARY_KEY,
   buildPhub4EmbedUrl,
   buildPhub4Target,
   getPhub4SyncSnapshot,
   handlePhub4Webhook,
   proxyPhub4Request,
+  resolvePhub4ApiKey,
   resolvePhub4ApiKeys,
   resolvePhub4Player,
   syncPhub4Incremental,
@@ -23,15 +23,17 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     vi.restoreAllMocks()
   })
 
-  it('resolves primary and secondary API keys from env and falls back safely', () => {
-    const empty = resolvePhub4ApiKeys({})
-    expect(empty).toEqual([DEFAULT_PHUB4_PRIMARY_KEY, DEFAULT_PHUB4_SECONDARY_KEY].filter(Boolean))
+  it('uses a single PHUB4_API_KEY without fallback key rotation', () => {
+    expect(resolvePhub4ApiKey({})).toBe(DEFAULT_PHUB4_PRIMARY_KEY)
+    expect(resolvePhub4ApiKeys({})).toEqual(
+      DEFAULT_PHUB4_PRIMARY_KEY ? [DEFAULT_PHUB4_PRIMARY_KEY] : [],
+    )
 
-    const overridden = resolvePhub4ApiKeys({
-      PHUB4_API_KEY: 'vlk_custom_1',
-      PHUB4_API_KEY_FALLBACK: 'vlk_custom_2',
+    const configured = resolvePhub4ApiKeys({
+      PHUB4_API_KEY: 'vlk_single_1',
+      PHUB4_API_KEY_FALLBACK: 'vlk_ignored_fallback',
     })
-    expect(overridden).toEqual(['vlk_custom_1', 'vlk_custom_2'])
+    expect(configured).toEqual(['vlk_single_1'])
   })
 
   it('builds upstream targets for videos, taxonomies, video detail, and search', () => {
@@ -51,36 +53,27 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     expect(taxonomies.url).toContain('include=tags')
   })
 
-  it('falls back to the secondary API key when the primary key receives 429 or 401', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 429,
-        json: async () => ({ error: 'Rate limit exceeded' }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ items: INITIAL_PHUB4_VIDEOS.slice(0, 2) }),
-      })
+  it('sends a single authenticated request with PHUB4_API_KEY without retrying fallback keys', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({ items: INITIAL_PHUB4_VIDEOS.slice(0, 2) }),
+    })
     vi.stubGlobal('fetch', fetchMock)
 
     const result = await proxyPhub4Request({
       searchParams: new URLSearchParams('action=videos&page=1'),
       env: {
-        PHUB4_API_KEY: 'vlk_test_primary',
-        PHUB4_API_KEY_FALLBACK: 'vlk_test_secondary',
+        PHUB4_API_KEY: 'vlk_test_single',
+        PHUB4_API_KEY_FALLBACK: 'vlk_ignored_secondary',
       },
     })
 
     expect(result.status).toBe(200)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
-      Authorization: 'Bearer vlk_test_primary',
-    })
-    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({
-      Authorization: 'Bearer vlk_test_secondary',
+      Authorization: 'Bearer vlk_test_single',
     })
   })
 

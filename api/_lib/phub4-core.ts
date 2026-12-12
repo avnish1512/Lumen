@@ -2,7 +2,6 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export const PHUB4_API_BASE = 'https://pornapi.sbs/wp-json/video-library/v1'
 export const DEFAULT_PHUB4_PRIMARY_KEY = ''
-export const DEFAULT_PHUB4_SECONDARY_KEY = ''
 
 const ALLOWED_VIDEO_PARAMS = [
   'page',
@@ -22,16 +21,14 @@ const ALLOWED_VIDEO_PARAMS = [
   'view',
 ]
 
-export function resolvePhub4ApiKeys(env?: Record<string, string | undefined>): string[] {
+export function resolvePhub4ApiKey(env?: Record<string, string | undefined>): string {
   const source = env ?? (typeof process !== 'undefined' ? process.env : undefined)
-  const fromEnv = [
-    source?.PHUB4_API_KEY,
-    source?.PHUB4_API_KEY_FALLBACK,
-    DEFAULT_PHUB4_PRIMARY_KEY,
-    DEFAULT_PHUB4_SECONDARY_KEY,
-  ].filter((k): k is string => Boolean(k && k.trim()))
+  return (source?.PHUB4_API_KEY || DEFAULT_PHUB4_PRIMARY_KEY || '').trim()
+}
 
-  return Array.from(new Set(fromEnv.map((k) => k.trim())))
+export function resolvePhub4ApiKeys(env?: Record<string, string | undefined>): string[] {
+  const singleKey = resolvePhub4ApiKey(env)
+  return singleKey ? [singleKey] : []
 }
 
 export function resolvePhub4AppId(env?: Record<string, string | undefined>): string {
@@ -552,8 +549,8 @@ export async function proxyPhub4Request(options: {
   }
 
   const { url, cacheControl } = buildPhub4Target(options.searchParams)
-  const keys = resolvePhub4ApiKeys(options.env)
-  if (keys.length === 0) {
+  const apiKey = resolvePhub4ApiKey(options.env)
+  if (!apiKey) {
     return {
       status: 503,
       cacheControl: 'no-store',
@@ -561,61 +558,43 @@ export async function proxyPhub4Request(options: {
     }
   }
 
-  let lastStatus = 502
-  let lastHeaders: Record<string, string> = {}
-  let lastData: unknown = { error: 'PHub 4 upstream error.' }
-
-  for (const apiKey of keys) {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? 4500)
-    try {
-      const reqHeaders: Record<string, string> = {
-        Accept: 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      }
-      if (options.ifNoneMatch) {
-        reqHeaders['If-None-Match'] = options.ifNoneMatch
-      }
-      const upstream = await fetch(url, {
-        signal: controller.signal,
-        headers: reqHeaders,
-      })
-
-      const outHeaders: Record<string, string> = {}
-      for (const hName of PASSTHROUGH_HEADERS) {
-        const val = upstream.headers?.get?.(hName)
-        if (val) outHeaders[hName] = val
-      }
-
-      if (upstream.status === 304) {
-        return {
-          status: 304,
-          cacheControl,
-          headers: outHeaders,
-          data: null,
-        }
-      }
-
-      const data = (await upstream.json().catch(() => ({}))) as unknown
-      if (upstream.ok) {
-        return { status: upstream.status, cacheControl, headers: outHeaders, data }
-      }
-      lastStatus = upstream.status
-      lastHeaders = outHeaders
-      lastData = data
-      if (
-        upstream.status !== 401 &&
-        upstream.status !== 402 &&
-        upstream.status !== 403 &&
-        upstream.status !== 429
-      ) {
-        break
-      }
-    } finally {
-      clearTimeout(timeoutId)
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? 4500)
+  try {
+    const reqHeaders: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
     }
-  }
+    if (options.ifNoneMatch) {
+      reqHeaders['If-None-Match'] = options.ifNoneMatch
+    }
+    const upstream = await fetch(url, {
+      signal: controller.signal,
+      headers: reqHeaders,
+    })
 
-  return { status: lastStatus, cacheControl: 'no-store', headers: lastHeaders, data: lastData }
+    const outHeaders: Record<string, string> = {}
+    for (const hName of PASSTHROUGH_HEADERS) {
+      const val = upstream.headers?.get?.(hName)
+      if (val) outHeaders[hName] = val
+    }
+
+    if (upstream.status === 304) {
+      return {
+        status: 304,
+        cacheControl,
+        headers: outHeaders,
+        data: null,
+      }
+    }
+
+    const data = (await upstream.json().catch(() => ({}))) as unknown
+    if (upstream.ok) {
+      return { status: upstream.status, cacheControl, headers: outHeaders, data }
+    }
+    return { status: upstream.status, cacheControl: 'no-store', headers: outHeaders, data }
+  } finally {
+    clearTimeout(timeoutId)
+  }
 }

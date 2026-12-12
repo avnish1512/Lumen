@@ -20853,8 +20853,20 @@ function LordPhub4Section({
           perPage: 24,
           signal: controller.signal,
         })
-        if (active) {
-          setVideos(res.items)
+        if (
+          active &&
+          Array.isArray(res.items) &&
+          (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k))
+        ) {
+          setVideos((prev) => {
+            if (
+              prev.length === res.items.length &&
+              prev.every((v, i) => v.id === res.items[i]?.id)
+            ) {
+              return prev
+            }
+            return res.items
+          })
           setTotalPages(res.pagination?.total_pages || 1)
           setError('')
         }
@@ -20875,8 +20887,8 @@ function LordPhub4Section({
   }, [page, effectiveTagSlug, effectiveHas4k, orderby, searchQuery])
 
   const rotatedVideos = useMemo(() => {
-    if (searchQuery.trim() || page > 1) return videos
-    return rotateByDailySeed(videos, ((getDailySeed() + phubSeed) % 11) + 2)
+    if (searchQuery.trim() || page > 1 || phubSeed <= 0) return videos
+    return rotateByDailySeed(videos, (phubSeed % 11) + 1)
   }, [videos, searchQuery, page, phubSeed])
 
   useEffect(() => {

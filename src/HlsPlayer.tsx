@@ -57,6 +57,16 @@ export function HlsPlayer({
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [fatal, setFatal] = useState<string | null>(null)
   const hasSeekedInitialRef = useRef(false)
+  const startTimeRef = useRef(startTime)
+  const onErrorRef = useRef(onError)
+
+  useEffect(() => {
+    startTimeRef.current = startTime
+  }, [startTime])
+
+  useEffect(() => {
+    onErrorRef.current = onError
+  }, [onError])
 
   useEffect(() => {
     hasSeekedInitialRef.current = false
@@ -71,9 +81,10 @@ export function HlsPlayer({
     setFatal(null)
 
     const applyStartTime = () => {
-      if (!hasSeekedInitialRef.current && startTime > 0 && Number.isFinite(video.duration)) {
-        if (startTime < video.duration) {
-          video.currentTime = startTime
+      const targetStart = startTimeRef.current
+      if (!hasSeekedInitialRef.current && targetStart > 0 && Number.isFinite(video.duration)) {
+        if (targetStart < video.duration) {
+          video.currentTime = targetStart
           hasSeekedInitialRef.current = true
         }
       }
@@ -81,7 +92,7 @@ export function HlsPlayer({
 
     const fail = (message: string) => {
       setFatal(message)
-      onError?.(message)
+      onErrorRef.current?.(message)
     }
 
     // Safari / iOS play HLS natively, and direct MP4/WebM/MOV files play via native <video>.
@@ -146,7 +157,7 @@ export function HlsPlayer({
       video.removeEventListener('canplay', applyStartTime)
       hls.destroy()
     }
-  }, [src, startTime, onError])
+  }, [src, directMedia])
 
   return (
     <div className={className}>
