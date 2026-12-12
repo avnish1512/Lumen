@@ -1,12 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  LoginScreen,
   LordScreen,
   formatYtCompactViews,
   formatYtRelativeTime,
 } from './App'
+import { MAIN_ACCOUNT_EMAIL } from './accounts-api'
 
-describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
+describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
@@ -35,7 +37,7 @@ describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
     expect(formatYtRelativeTime(sixDaysAgo)).toBe('6d ago')
   })
 
-  it('renders YouTube grid layout across PHub 2, PHub 3, and PHub 4 without Adult or PHub 1', () => {
+  it('renders YouTube grid layout across Porn, Indian, and Adult tabs without PHub 1/2/3/4 names', () => {
     const onPlay = vi.fn()
     const onBack = vi.fn()
     const onToggleSave = vi.fn()
@@ -54,10 +56,12 @@ describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
 
     expect(screen.queryByText('AdultEmbed')).not.toBeInTheDocument()
     expect(screen.queryByText('PHub 1')).not.toBeInTheDocument()
-    expect(screen.queryByText('Adult')).not.toBeInTheDocument()
-    expect(screen.getAllByText('PHub 2').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText('PHub 3').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText('PHub 4').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('PHub 2')).not.toBeInTheDocument()
+    expect(screen.queryByText('PHub 3')).not.toBeInTheDocument()
+    expect(screen.queryByText('PHub 4')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Porn').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Indian').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Adult').length).toBeGreaterThanOrEqual(1)
 
     const root = container.querySelector('.lord-screen')
     expect(root).toHaveClass('is-yt-phub')
@@ -80,7 +84,7 @@ describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
     fireEvent.click(saveItem)
     expect(onToggleSave).toHaveBeenCalledTimes(1)
 
-    // Switch to PHub 3 and confirm YouTube Home grid + Indian category chip render cleanly
+    // Switch to Indian (phub3) and confirm YouTube Home grid + Indian category chip render cleanly
     rerender(
       <LordScreen
         movies={[]}
@@ -98,7 +102,7 @@ describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
     const fetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(fetchCalls.some((url) => url.includes('eporner') && url.includes('query=indian'))).toBe(true)
 
-    // Switch to PHub 4 and confirm YouTube Home grid + 4K Library fetch render cleanly
+    // Switch to Adult (phub4) and confirm YouTube Home grid + 4K Library fetch render cleanly
     rerender(
       <LordScreen
         movies={[]}
@@ -114,5 +118,62 @@ describe('PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
     expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
     const phub4FetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(phub4FetchCalls.some((url) => url.includes('/api/phub4'))).toBe(true)
+  })
+
+  it('allows changing and resetting server names inside Account Manage Streaming Servers list', () => {
+    const onRenameServer = vi.fn()
+    const { rerender } = render(
+      <LoginScreen
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        onLogin={vi.fn()}
+        onLogout={vi.fn()}
+        onBack={vi.fn()}
+        onSwitchProfile={vi.fn()}
+        profiles={[{ name: 'Admin', avatarColor: 'red' }]}
+        designMode="apple"
+        disabledServers={[]}
+        onToggleDisableServer={vi.fn()}
+        serverNames={{}}
+        onRenameServer={onRenameServer}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Security' }))
+    fireEvent.click(screen.getByRole('button', { name: /Manage Streaming Servers/i }))
+
+    expect(screen.getByText('Rivestream')).toBeInTheDocument()
+    expect(screen.getByText('Porn')).toBeInTheDocument()
+    expect(screen.getByText('Indian')).toBeInTheDocument()
+    expect(screen.getByText('Adult')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change server name for Adult' }))
+    const input = screen.getByLabelText('New name for Adult') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Adult VIP' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(onRenameServer).toHaveBeenCalledWith('phub4', 'Adult VIP')
+
+    rerender(
+      <LoginScreen
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        onLogin={vi.fn()}
+        onLogout={vi.fn()}
+        onBack={vi.fn()}
+        onSwitchProfile={vi.fn()}
+        profiles={[{ name: 'Admin', avatarColor: 'red' }]}
+        designMode="apple"
+        disabledServers={[]}
+        onToggleDisableServer={vi.fn()}
+        serverNames={{ phub4: 'Adult VIP' }}
+        onRenameServer={onRenameServer}
+      />,
+    )
+
+    expect(screen.getByText('Adult VIP')).toBeInTheDocument()
+    expect(screen.getByText('(Default: Adult)')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change server name for Adult VIP' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(onRenameServer).toHaveBeenCalledWith('phub4', '')
   })
 })

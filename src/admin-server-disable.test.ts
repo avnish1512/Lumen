@@ -1,5 +1,11 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { streamProviderOptions, type StreamProvider } from './tmdb'
+import {
+  getServerDisplayName,
+  readServerNames,
+  sanitizeServerNames,
+  saveServerNames,
+} from './App'
 
 describe('Admin Server Disabling feature', () => {
   const adminDisabledServersKey = 'lumen.disabledServers.admin'
@@ -111,5 +117,28 @@ describe('Admin Server Disabling feature', () => {
       : rawChosen
 
     expect(chosenProvider).toBe('autoembed')
+  })
+
+  it('uses Porn, Indian, and Adult defaults and persists custom server names in localStorage', () => {
+    expect(streamProviderOptions.find((p) => p.id === 'upload18')?.name).toBe('Porn')
+    expect(streamProviderOptions.find((p) => p.id === 'eporner')?.name).toBe('Indian')
+    expect(streamProviderOptions.find((p) => p.id === 'phub4')?.name).toBe('Adult')
+
+    expect(readServerNames()).toEqual({})
+    saveServerNames({
+      rivestream: '  Rive HD  ',
+      phub4: 'Adult 4K',
+      empty: '   ',
+    })
+    const loaded = readServerNames()
+    expect(loaded).toEqual({ rivestream: 'Rive HD', phub4: 'Adult 4K' })
+    expect(getServerDisplayName({ id: 'rivestream', name: 'Rivestream' }, loaded)).toBe('Rive HD')
+    expect(getServerDisplayName({ id: 'cinesrc', name: 'CineSrc' }, loaded)).toBe('CineSrc')
+    expect(sanitizeServerNames({ vidrift: '  Fast Server  ', bad: 123 })).toEqual({
+      vidrift: 'Fast Server',
+    })
+
+    saveServerNames({})
+    expect(readServerNames()).toEqual({})
   })
 })

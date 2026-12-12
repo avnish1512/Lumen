@@ -414,7 +414,7 @@ function buildMovieSmartServerCandidates(
     if (!built || (!built.startsWith('http://') && !built.startsWith('https://'))) continue
     if (seenUrls.has(built)) continue
     seenUrls.add(built)
-    results.push({ id: provider.id, name: provider.name, url: built })
+    results.push({ id: provider.id, name: getServerDisplayName(provider, readServerNames()), url: built })
   }
   return results
 }
@@ -510,10 +510,54 @@ export type UserProfile = {
   avatarColor: string
   starredServer?: string
   disabledServers?: string[]
+  serverNames?: Record<string, string>
 }
 
 const adminStarredServerKey = 'lumen.starredServer.admin'
 const adminDisabledServersKey = 'lumen.disabledServers.admin'
+const adminServerNamesKey = 'lumen.serverNames.admin'
+
+export function sanitizeServerNames(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const cleaned: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const id = String(k).trim()
+    const name = typeof v === 'string' ? v.trim().slice(0, 60) : ''
+    if (id && name) {
+      cleaned[id] = name
+    }
+  }
+  return cleaned
+}
+
+export function readServerNames(): Record<string, string> {
+  try {
+    const saved = window.localStorage.getItem(adminServerNamesKey)
+    if (!saved) return {}
+    return sanitizeServerNames(JSON.parse(saved))
+  } catch {
+    return {}
+  }
+}
+
+export function saveServerNames(serverNames: Record<string, string>) {
+  try {
+    const cleaned = sanitizeServerNames(serverNames)
+    if (Object.keys(cleaned).length > 0) {
+      window.localStorage.setItem(adminServerNamesKey, JSON.stringify(cleaned))
+    } else {
+      window.localStorage.removeItem(adminServerNamesKey)
+    }
+  } catch { }
+}
+
+export function getServerDisplayName(
+  provider: { id: string; name: string },
+  serverNames?: Record<string, string>,
+): string {
+  const custom = serverNames?.[provider.id]?.trim()
+  return custom || provider.name
+}
 
 function readDisabledServers(): string[] {
   try {
@@ -632,6 +676,7 @@ function readProfilesFor(user: UserInfo | null): UserProfile[] {
           avatarColor: typeof p.avatarColor === 'string' && p.avatarColor.trim() ? p.avatarColor : 'red',
           starredServer: typeof p.starredServer === 'string' && p.starredServer.trim() ? p.starredServer.trim() : undefined,
           disabledServers: Array.isArray(p.disabledServers) ? p.disabledServers.map((s: any) => String(s).trim()).filter(Boolean) : undefined,
+          serverNames: p.serverNames ? sanitizeServerNames(p.serverNames) : undefined,
         }))
       return sanitized.length > 0 ? sanitized : fallback
     }
@@ -2192,14 +2237,14 @@ export async function fetchEpornerVideoDetail(id: string): Promise<EpornerVideoI
 
 export function epornerToMovieHelper(item: EpornerVideoItem): Movie {
   const rawKeywords = item.keywords ? item.keywords.split(',').map((k) => k.trim()).filter(Boolean) : []
-  const genres = rawKeywords.length > 0 ? rawKeywords.slice(0, 3) : ['PHub 3', 'HD Video']
+  const genres = rawKeywords.length > 0 ? rawKeywords.slice(0, 3) : ['Indian', 'HD Video']
   const thumb = item.default_thumb?.src || item.thumbs?.[0]?.src || ''
   const cleanId = item.id || ''
 
   return {
     id: `phub3-${cleanId}`,
     rank: 0,
-    title: cleanHtmlEntities(item.title || 'PHub 3 Video'),
+    title: cleanHtmlEntities(item.title || 'Indian Video'),
     logoTitle: 'HD',
     label: 'PHub 3',
     type: 'PHub 3 Video',
@@ -2212,7 +2257,7 @@ export function epornerToMovieHelper(item: EpornerVideoItem): Movie {
     hero: thumb,
     poster: thumb,
     still: thumb,
-    synopsis: cleanHtmlEntities(item.title ? `${item.title} · ${genres.join(', ')}` : 'PHub 3 HD Video'),
+    synopsis: cleanHtmlEntities(item.title ? `${item.title} · ${genres.join(', ')}` : 'Indian HD Video'),
     cast: rawKeywords.slice(0, 2).map(cleanHtmlEntities),
     director: 'Eporner',
     awards: 'HD 1080p',
@@ -3222,6 +3267,7 @@ function App() {
     readStarredServerFor(readCurrentUser()),
   )
   const [disabledServers, setDisabledServers] = useState<string[]>(readDisabledServers)
+  const [serverNames, setServerNames] = useState<Record<string, string>>(readServerNames)
 
   useEffect(() => {
     const star = readStarredServerFor(currentUser)
@@ -3235,7 +3281,9 @@ function App() {
     let active = true
     void fetchRemoteProfiles(MAIN_ACCOUNT_EMAIL).then((adminProfiles) => {
       if (!active || !adminProfiles || !adminProfiles.length) return
-      const adminProfile = adminProfiles.find((p) => p.starredServer || p.disabledServers) || adminProfiles[0]
+      const adminProfile =
+        adminProfiles.find((p) => p.starredServer || p.disabledServers || p.serverNames) ||
+        adminProfiles[0]
       const adminStar = adminProfile?.starredServer || ''
       if (adminStar && isStreamProvider(adminStar)) {
         try {
@@ -3248,6 +3296,11 @@ function App() {
           window.localStorage.setItem(adminDisabledServersKey, JSON.stringify(adminProfile.disabledServers))
         } catch { }
         setDisabledServers(adminProfile.disabledServers)
+      }
+      if (adminProfile?.serverNames && typeof adminProfile.serverNames === 'object') {
+        const cleanedNames = sanitizeServerNames(adminProfile.serverNames)
+        saveServerNames(cleanedNames)
+        setServerNames(cleanedNames)
       }
     })
     return () => {
@@ -3297,6 +3350,40 @@ function App() {
           const updated = currProfiles.map((p) => {
             if (p.name === currentUser.name) {
               return { ...p, disabledServers: next.length > 0 ? next : undefined }
+            }
+            return p
+          })
+          const account = currentUser ?? tempUser
+          window.localStorage.setItem(profilesKeyFor(account), JSON.stringify(updated))
+          if (account?.email) {
+            void saveRemoteProfiles(account.email, updated)
+          }
+          return updated
+        })
+      }
+      return next
+    })
+  }, [currentUser, tempUser])
+
+  const handleRenameServer = useCallback((serverId: string, nextName: string) => {
+    if (!isMainAccount(currentUser?.email)) {
+      return
+    }
+    const defaultName = streamProviderOptions.find((p) => p.id === serverId)?.name || ''
+    const trimmed = nextName.trim().slice(0, 60)
+    setServerNames((prev) => {
+      const next = { ...prev }
+      if (!trimmed || trimmed === defaultName) {
+        delete next[serverId]
+      } else {
+        next[serverId] = trimmed
+      }
+      saveServerNames(next)
+      if (currentUser?.name) {
+        setProfiles((currProfiles) => {
+          const updated = currProfiles.map((p) => {
+            if (p.name === currentUser.name) {
+              return { ...p, serverNames: Object.keys(next).length > 0 ? next : undefined }
             }
             return p
           })
@@ -6566,6 +6653,7 @@ function App() {
             onToggleStarServer={handleToggleStarServer}
             disabledServers={disabledServers}
             onToggleDisableServer={handleToggleDisableServer}
+            serverNames={serverNames}
           />
         </ErrorBoundary>
       )}
@@ -6684,6 +6772,8 @@ function App() {
             currentUser={currentUser}
             disabledServers={disabledServers}
             onToggleDisableServer={handleToggleDisableServer}
+            serverNames={serverNames}
+            onRenameServer={handleRenameServer}
             onLogin={(user) => {
               const sanitizedUser: UserInfo = {
                 name: user?.name?.trim() || (user?.email ? user.email.split('@')[0] : 'User'),
@@ -6792,6 +6882,7 @@ function App() {
             savedJavMovies={savedJavList}
             savedAdultEmbedMovies={savedAdultEmbedList}
             currentUser={currentUser}
+            serverNames={serverNames}
             activeTab={activeLordTab}
             onTabChange={setActiveLordTab}
             tabQueries={lordTabQueries}
@@ -9786,6 +9877,7 @@ type WatchScreenProps = {
   onToggleStarServer?: (serverId: string) => void
   disabledServers?: string[]
   onToggleDisableServer?: (serverId: string) => void
+  serverNames?: Record<string, string>
   watchHistory?: WatchHistory
 }
 
@@ -9819,6 +9911,7 @@ function WatchScreen({
   onToggleStarServer,
   disabledServers,
   onToggleDisableServer,
+  serverNames,
   watchHistory,
 }: WatchScreenProps) {
   const isPartyHost = activeParty ? currentUserEmail === activeParty.host_email : false
@@ -10686,9 +10779,13 @@ function WatchScreen({
     [rawStreamUrl, resumeSeconds],
   )
 
-  const currentProvider =
+  const baseCurrentProvider =
     streamProviderOptions.find((provider) => provider.id === activeProviderId) ??
     streamProviderOptions[0]
+  const currentProvider = {
+    ...baseCurrentProvider,
+    name: getServerDisplayName(baseCurrentProvider, serverNames),
+  }
   const opensExternally = activeProviderId === 'multiembed-vip'
   // Direct HLS (.m3u8) sources play in a native <video> via hls.js; everything
   // else is an embed player and stays in the iframe.
@@ -11206,7 +11303,15 @@ function WatchScreen({
       const moreVideos = relatedList.slice(0, 9)
       const moreYtItems: YtPhubCardItem[] = moreVideos.map((m, idx) => {
         const channelName = cleanHtmlEntities(
-          m.genres?.[0] || m.label || (isAdultEmbedVideo ? 'PHub 1' : isPhub4Video ? 'PHub 4' : 'PHub'),
+          m.genres?.[0] ||
+            m.label ||
+            (isAdultEmbedVideo
+              ? 'PHub 1'
+              : isPhub4Video
+                ? getServerDisplayName({ id: 'phub4', name: 'Adult' }, serverNames)
+                : isPhub3Video
+                  ? getServerDisplayName({ id: 'eporner', name: 'Indian' }, serverNames)
+                  : getServerDisplayName({ id: 'upload18', name: 'Porn' }, serverNames)),
         )
         const duration =
           m.runtime && m.runtime !== '4K' && m.runtime !== 'HD' ? m.runtime : undefined
@@ -11988,6 +12093,7 @@ function WatchScreen({
                     const isActive = provider.id === activeProviderId
                     const isStarred = provider.id === starredServer
                     const isDisabled = disabledList.includes(provider.id)
+                    const displayName = getServerDisplayName(provider, serverNames)
 
                     return (
                       <div
@@ -11999,13 +12105,13 @@ function WatchScreen({
                           type="button"
                           role="radio"
                           aria-checked={isActive}
-                          title={`${provider.name} — ${provider.description}${isStarred ? ' (Starred by Admin)' : ''}${isDisabled ? ' (Disabled for users)' : ''}`}
-                          aria-label={provider.name}
+                          title={`${displayName} — ${provider.description}${isStarred ? ' (Starred by Admin)' : ''}${isDisabled ? ' (Disabled for users)' : ''}`}
+                          aria-label={displayName}
                           onClick={() => handleServerSelect(provider.id)}
                         >
                           <span className="provider-logo">{provider.logo}</span>
                           <span className="provider-name">
-                            {provider.name}
+                            {displayName}
                             {isAdmin && isDisabled && (
                               <span className="server-disabled-tag">Disabled</span>
                             )}
@@ -12017,10 +12123,10 @@ function WatchScreen({
                             className={`server-star-btn${isStarred ? ' is-starred' : ''}`}
                             title={
                               isStarred
-                                ? `Unstar ${provider.name} (Favorite)`
-                                : `Star ${provider.name} as favorite`
+                                ? `Unstar ${displayName} (Favorite)`
+                                : `Star ${displayName} as favorite`
                             }
-                            aria-label={isStarred ? `Unstar ${provider.name}` : `Star ${provider.name}`}
+                            aria-label={isStarred ? `Unstar ${displayName}` : `Star ${displayName}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               onToggleStarServer(provider.id)
@@ -12036,7 +12142,7 @@ function WatchScreen({
                           isStarred && (
                             <div
                               className="server-star-btn is-starred server-star-badge"
-                              title={`${provider.name} (Starred by Admin)`}
+                              title={`${displayName} (Starred by Admin)`}
                               aria-label="Starred by Admin"
                             >
                               <Star
@@ -12053,10 +12159,10 @@ function WatchScreen({
                             className={`server-disable-btn${isDisabled ? ' is-disabled' : ''}`}
                             title={
                               isDisabled
-                                ? `Enable ${provider.name} (Currently hidden from users)`
-                                : `Disable ${provider.name} (Hide from users)`
+                                ? `Enable ${displayName} (Currently hidden from users)`
+                                : `Disable ${displayName} (Hide from users)`
                             }
-                            aria-label={isDisabled ? `Enable ${provider.name}` : `Disable ${provider.name}`}
+                            aria-label={isDisabled ? `Enable ${displayName}` : `Disable ${displayName}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               onToggleDisableServer(provider.id)
@@ -12162,6 +12268,7 @@ function WatchScreen({
                     const isActive = provider.id === activeProviderId
                     const isStarred = provider.id === starredServer
                     const isDisabled = disabledList.includes(provider.id)
+                    const displayName = getServerDisplayName(provider, serverNames)
 
                     return (
                       <div
@@ -12173,13 +12280,13 @@ function WatchScreen({
                           type="button"
                           role="radio"
                           aria-checked={isActive}
-                          title={`${provider.name} — ${provider.description}${isStarred ? ' (Starred by Admin)' : ''}${isDisabled ? ' (Disabled for users)' : ''}`}
-                          aria-label={provider.name}
+                          title={`${displayName} — ${provider.description}${isStarred ? ' (Starred by Admin)' : ''}${isDisabled ? ' (Disabled for users)' : ''}`}
+                          aria-label={displayName}
                           onClick={() => handleServerSelect(provider.id)}
                         >
                           <span className="provider-logo">{provider.logo}</span>
                           <span className="provider-name">
-                            {provider.name}
+                            {displayName}
                             {isAdmin && isDisabled && (
                               <span className="server-disabled-tag">Disabled</span>
                             )}
@@ -12191,10 +12298,10 @@ function WatchScreen({
                             className={`server-star-btn${isStarred ? ' is-starred' : ''}`}
                             title={
                               isStarred
-                                ? `Unstar ${provider.name} (Favorite)`
-                                : `Star ${provider.name} as favorite`
+                                ? `Unstar ${displayName} (Favorite)`
+                                : `Star ${displayName} as favorite`
                             }
-                            aria-label={isStarred ? `Unstar ${provider.name}` : `Star ${provider.name}`}
+                            aria-label={isStarred ? `Unstar ${displayName}` : `Star ${displayName}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               onToggleStarServer(provider.id)
@@ -12210,7 +12317,7 @@ function WatchScreen({
                           isStarred && (
                             <div
                               className="server-star-btn is-starred server-star-badge"
-                              title={`${provider.name} (Starred by Admin)`}
+                              title={`${displayName} (Starred by Admin)`}
                               aria-label="Starred by Admin"
                             >
                               <Star
@@ -12227,10 +12334,10 @@ function WatchScreen({
                             className={`server-disable-btn${isDisabled ? ' is-disabled' : ''}`}
                             title={
                               isDisabled
-                                ? `Enable ${provider.name} (Currently hidden from users)`
-                                : `Disable ${provider.name} (Hide from users)`
+                                ? `Enable ${displayName} (Currently hidden from users)`
+                                : `Disable ${displayName} (Hide from users)`
                             }
-                            aria-label={isDisabled ? `Enable ${provider.name}` : `Disable ${provider.name}`}
+                            aria-label={isDisabled ? `Enable ${displayName}` : `Disable ${displayName}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               onToggleDisableServer(provider.id)
@@ -12680,9 +12787,11 @@ type LoginScreenProps = {
   designMode: 'apple' | 'netflix'
   disabledServers?: string[]
   onToggleDisableServer?: (serverId: string) => void
+  serverNames?: Record<string, string>
+  onRenameServer?: (serverId: string, nextName: string) => void
 }
 
-function LoginScreen({
+export function LoginScreen({
   currentUser,
   onLogin,
   onLogout,
@@ -12693,6 +12802,8 @@ function LoginScreen({
   designMode,
   disabledServers,
   onToggleDisableServer,
+  serverNames,
+  onRenameServer,
 }: LoginScreenProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -12727,6 +12838,8 @@ function LoginScreen({
   const [changeAdminOpen, setChangeAdminOpen] = useState(false)
   const [changeLordOpen, setChangeLordOpen] = useState(false)
   const [manageServersOpen, setManageServersOpen] = useState(false)
+  const [editingServerId, setEditingServerId] = useState<string | null>(null)
+  const [editingServerName, setEditingServerName] = useState('')
   const [newLordPin, setNewLordPin] = useState('')
   const [lordPinMsg, setLordPinMsg] = useState('')
   const [lordPinBusy, setLordPinBusy] = useState(false)
@@ -13497,39 +13610,137 @@ function LoginScreen({
                 {isMainAccount(currentUser?.email) && manageServersOpen && (
                   <div className="account-card account-manage-inline">
                     <p className="account-manage-note">
-                      Enable or disable streaming servers. Disabled servers are instantly hidden from regular users and excluded from auto-play.
+                      Enable, disable, or rename streaming servers. Changes apply across the player and sync with your admin profile.
                     </p>
                     <div className="admin-servers-list">
                       {streamProviderOptions
-                        .filter((p) => p.id !== 'apijav' && p.id !== 'eporner' && p.id !== 'upload18' && p.id !== 'phubplay' && p.id !== 'oceanplay')
+                        .filter((p) => p.id !== 'phubplay' && p.id !== 'adultembed')
                         .map((provider) => {
-                          const isDis = disabledServers?.includes(provider.id)
+                          const canToggleDisable =
+                            provider.id !== 'apijav' &&
+                            provider.id !== 'eporner' &&
+                            provider.id !== 'upload18' &&
+                            provider.id !== 'oceanplay'
+                          const isDis = canToggleDisable && disabledServers?.includes(provider.id)
+                          const displayName = getServerDisplayName(provider, serverNames)
+                          const hasCustomName = Boolean(
+                            serverNames?.[provider.id]?.trim() &&
+                              serverNames[provider.id].trim() !== provider.name,
+                          )
+                          const isEditing = editingServerId === provider.id
+
+                          const commitRename = () => {
+                            if (!onRenameServer) return
+                            onRenameServer(provider.id, editingServerName)
+                            setEditingServerId(null)
+                            setEditingServerName('')
+                          }
+
                           return (
                             <div key={provider.id} className={`admin-server-item${isDis ? ' is-disabled' : ''}`}>
                               <div className="admin-server-info">
                                 <span className="provider-logo">{provider.logo}</span>
                                 <div>
-                                  <span className="admin-server-name">{provider.name}</span>
+                                  <span className="admin-server-name">
+                                    {displayName}
+                                    {hasCustomName && (
+                                      <span className="admin-server-default-name">
+                                        (Default: {provider.name})
+                                      </span>
+                                    )}
+                                  </span>
                                   <span className="admin-server-desc">{provider.description}</span>
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                className={`admin-server-toggle-btn${isDis ? ' is-disabled' : ' is-enabled'}`}
-                                onClick={() => onToggleDisableServer?.(provider.id)}
-                              >
-                                {isDis ? (
-                                  <>
-                                    <Ban size={13} />
-                                    <span>Disabled</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Check size={13} />
-                                    <span>Active</span>
-                                  </>
-                                )}
-                              </button>
+                              {isEditing ? (
+                                <div className="admin-server-rename-form">
+                                  <input
+                                    type="text"
+                                    className="admin-server-rename-input"
+                                    value={editingServerName}
+                                    placeholder={provider.name}
+                                    aria-label={`New name for ${displayName}`}
+                                    maxLength={60}
+                                    onChange={(e) => setEditingServerName(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        commitRename()
+                                      } else if (e.key === 'Escape') {
+                                        setEditingServerId(null)
+                                        setEditingServerName('')
+                                      }
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="admin-server-rename-action is-save"
+                                    onClick={commitRename}
+                                  >
+                                    Save
+                                  </button>
+                                  {hasCustomName && (
+                                    <button
+                                      type="button"
+                                      className="admin-server-rename-action is-reset"
+                                      onClick={() => {
+                                        onRenameServer?.(provider.id, '')
+                                        setEditingServerId(null)
+                                        setEditingServerName('')
+                                      }}
+                                    >
+                                      Reset
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="admin-server-rename-action"
+                                    onClick={() => {
+                                      setEditingServerId(null)
+                                      setEditingServerName('')
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="admin-server-actions">
+                                  {onRenameServer && (
+                                    <button
+                                      type="button"
+                                      className="admin-server-rename-btn"
+                                      title={`Change server name for ${displayName}`}
+                                      aria-label={`Change server name for ${displayName}`}
+                                      onClick={() => {
+                                        setEditingServerId(provider.id)
+                                        setEditingServerName(displayName)
+                                      }}
+                                    >
+                                      <Pencil size={13} />
+                                      <span>Change Name</span>
+                                    </button>
+                                  )}
+                                  {canToggleDisable && (
+                                    <button
+                                      type="button"
+                                      className={`admin-server-toggle-btn${isDis ? ' is-disabled' : ' is-enabled'}`}
+                                      onClick={() => onToggleDisableServer?.(provider.id)}
+                                    >
+                                      {isDis ? (
+                                        <>
+                                          <Ban size={13} />
+                                          <span>Disabled</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Check size={13} />
+                                          <span>Active</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )
                         })}
@@ -13876,258 +14087,6 @@ function LoginScreen({
                     <path d="M17.05 12.04c-.03-2.6 2.12-3.85 2.22-3.9-1.21-1.77-3.1-2.01-3.77-2.04-1.6-.16-3.13.94-3.94.94-.82 0-2.06-.92-3.4-.9-1.75.03-3.36 1.02-4.26 2.58-1.82 3.16-.47 7.84 1.3 10.41.87 1.26 1.9 2.67 3.25 2.62 1.3-.05 1.79-.84 3.36-.84 1.56 0 2.01.84 3.38.81 1.4-.02 2.28-1.28 3.13-2.55.99-1.46 1.4-2.87 1.42-2.94-.03-.01-2.72-1.04-2.75-4.13z" />
                     <path d="M14.9 4.7c.72-.87 1.2-2.08 1.07-3.28-1.03.04-2.28.69-3.02 1.56-.66.77-1.24 2-1.09 3.18 1.15.09 2.32-.59 3.04-1.46z" />
                   </svg>
-                </button>
-                <button
-                  type="button"
-                  className="mobile-login-social"
-                  onClick={() => setMobileEmailOpen(true)}
-                  disabled={loading}
-                  aria-label="Continue with email"
-                >
-                  <Mail size={22} />
-                </button>
-              </div>
-            </>
-          )}
-
-          <p className="mobile-login-terms">
-            By using Lumen you agree to Lumen&apos;s{' '}
-            <a href="mailto:support@lumen.tv?subject=Privacy%20Policy%20Inquiry" title="Privacy Policy">Privacy Policy</a> &amp;{' '}
-            <a href="mailto:support@lumen.tv?subject=Terms%20of%20Service%20Inquiry" title="Terms of Service">Terms of Service</a>
-          </p>
-        </div>
-      </div>
-
-      <header className="login-header" style={{ justifyContent: 'center' }}>
-        <h1>Sign In</h1>
-      </header>
-
-      <section className="login-content">
-        <div className="glass-card login-card">
-          <div className="logo-container logo-container-inline">
-            <img src="/lumen-logo.png" alt="Lumen" className="lumen-logo-img" />
-          </div>
-
-          {error && <div className="login-error-msg">{error}</div>}
-
-          <form onSubmit={handleFormSubmit} className="login-form">
-            <div className="input-group">
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email Address"
-                disabled={loading}
-                required
-              />
-            </div>
-
-            <div className="input-group password-input-group">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                disabled={loading}
-                required
-              />
-              <button
-                type="button"
-                className="toggle-password-btn"
-                onClick={() => setShowPassword(!showPassword)}
-                disabled={loading}
-                title={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff /> : <Eye />}
-              </button>
-            </div>
-
-            <button className="primary-play submit-btn" type="submit" disabled={loading}>
-              {loading ? (
-                <>
-                  <LoaderCircle className="spin-icon-btn" />
-                  <span>Authenticating...</span>
-                </>
-              ) : (
-                <span>Login</span>
-              )}
-            </button>
-          </form>
-
-          <div className="social-login-icons">
-            <button
-              className="social-icon-btn social-icon-btn-disabled"
-              type="button"
-              disabled
-              aria-label="Sign in with Google (unavailable)"
-              title="Google sign-in is currently unavailable"
-            >
-              <span className="social-icon-g">G</span>
-            </button>
-            <button
-              className="social-icon-btn social-icon-btn-disabled"
-              type="button"
-              disabled
-              aria-label="Sign in with Apple (unavailable)"
-              title="Apple sign-in is currently unavailable"
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-                <path d="M17.05 12.04c-.03-2.6 2.12-3.85 2.22-3.9-1.21-1.77-3.1-2.01-3.77-2.04-1.6-.16-3.13.94-3.94.94-.82 0-2.06-.92-3.4-.9-1.75.03-3.36 1.02-4.26 2.58-1.82 3.16-.47 7.84 1.3 10.41.87 1.26 1.9 2.67 3.25 2.62 1.3-.05 1.79-.84 3.36-.84 1.56 0 2.01.84 3.38.81 1.4-.02 2.28-1.28 3.13-2.55.99-1.46 1.4-2.87 1.42-2.94-.03-.01-2.72-1.04-2.75-4.13z" />
-                <path d="M14.9 4.7c.72-.87 1.2-2.08 1.07-3.28-1.03.04-2.28.69-3.02 1.56-.66.77-1.24 2-1.09 3.18 1.15.09 2.32-.59 3.04-1.46z" />
-              </svg>
-            </button>
-            <button
-              className="social-icon-btn"
-              type="button"
-              onClick={handleRequestAccess}
-              disabled={loading}
-              aria-label="Request login access by email"
-              title="Request login ID and password by email"
-            >
-              <Mail size={20} />
-            </button>
-          </div>
-        </div>
-      </section>
-    </section>
-  )
-}
-
-function getAvatarSrc(avatarKey: string | null | undefined): string {
-  if (!avatarKey || typeof avatarKey !== 'string') {
-    return avatarAssets['classic_red.png'] ?? '/src/assets/classic_red.png'
-  }
-  // Map avatar keys to their actual asset paths in the glob map
-  let assetPath = ''
-  if (avatarKey.startsWith('elite/')) {
-    assetPath = avatarKey
-  } else if (avatarKey.startsWith('stranger/')) {
-    assetPath = `stranger things/${avatarKey.replace('stranger/', '')}`
-  } else if (avatarKey.startsWith('squid/')) {
-    assetPath = `squide game/${avatarKey.replace('squid/', '')}`
-  } else if (avatarKey.startsWith('money/')) {
-    assetPath = `money heist/${avatarKey.replace('money/', '')}`
-  } else if (avatarKey.startsWith('dark/')) {
-    assetPath = avatarKey
-  } else {
-    assetPath = `classic_${avatarKey}.png`
-  }
-  return avatarAssets[assetPath] ?? `/src/assets/${assetPath}`
-}
-
-export function ProfileAvatarMini({
-  currentUser,
-  profiles,
-}: {
-  currentUser: UserInfo | null
-  profiles?: UserProfile[] | null | undefined
-}) {
-  if (!currentUser) return <>👤</>
-  const list = Array.isArray(profiles) ? profiles : []
-  const currentName = currentUser?.name ? currentUser.name.trim().toLowerCase() : ''
-  const matched = currentName
-    ? list.find((p) => p && p.name && p.name.trim().toLowerCase() === currentName)
-    : undefined
-  const avatarColor = currentUser?.avatarColor ?? matched?.avatarColor ?? 'red'
-
-  if (avatarColor === 'kids') {
-    return (
-      <div
-        className="profile-avatar avatar-kids mini-avatar"
-        style={{
-          width: '100%',
-          height: '100%',
-          borderRadius: '50%',
-          overflow: 'hidden',
-          position: 'relative',
-          display: 'block'
-        }}
-      >
-        <div className="kids-bg" style={{ transform: 'scale(1.2)', width: '100%', height: '100%' }}>
-          <div className="stripe red"></div>
-          <div className="stripe orange"></div>
-          <div className="stripe yellow"></div>
-          <div className="stripe green"></div>
-          <div className="stripe blue"></div>
-        </div>
-        <span className="kids-text" style={{ fontSize: '10px', position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', fontWeight: 800 }}>kids</span>
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="profile-avatar mini-avatar"
-      style={{
-        width: '100%',
-        height: '100%',
-        borderRadius: '50%',
-        overflow: 'hidden',
-        display: 'block'
-      }}
-    >
-      <img
-        src={getAvatarSrc(avatarColor)}
-        alt={currentUser?.name || 'User'}
-        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-      />
-    </div>
-  )
-}
-
-function renderProfileAvatarMini(currentUser: UserInfo | null, profiles: UserProfile[] | null | undefined) {
-  return <ProfileAvatarMini currentUser={currentUser} profiles={profiles} />
-}
-
-type ProfilesScreenProps = {
-  profiles: UserProfile[]
-  onSelectProfile: (profileName: string) => void
-  onAddProfile: (name: string, avatarColor: string) => void
-  onEditProfile: (oldName: string, newName: string, avatarColor: string) => void
-  onDeleteProfile: (name: string) => void
-  onBack: () => void
-  backdrops?: string[]
-}
-
-function ProfilesScreen({
-  profiles,
-  onSelectProfile,
-  onAddProfile,
-  onEditProfile,
-  onDeleteProfile,
-  onBack,
-  backdrops = [],
-}: ProfilesScreenProps) {
-  const activeList = Array.isArray(backdrops) && backdrops.length > 0 ? backdrops : []
-
-  // Rotating TV/movie key-art behind the profile chooser (changes every 5s).
-  const [backdropIndex, setBackdropIndex] = useState(0)
-
-  useEffect(() => {
-    if (activeList.length < 2) {
-      return
-    }
-    const timer = window.setInterval(() => {
-      setBackdropIndex((current) => (current + 1) % activeList.length)
-    }, 5000)
-    return () => window.clearInterval(timer)
-  }, [activeList.length])
-
-  const safeProfiles = (Array.isArray(profiles) && profiles.length > 0
-    ? profiles
-    : [{ name: 'Children', avatarColor: 'kids' }]).filter((p): p is UserProfile => Boolean(p && typeof p === 'object' && typeof p.name === 'string' && p.name.trim().length > 0))
-  const displayProfiles = safeProfiles.length > 0 ? safeProfiles : [{ name: 'Children', avatarColor: 'kids' }]
-  const [isAdding, setIsAdding] = useState(false)
-  const [isChoosingIcon, setIsChoosingIcon] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [isKids, setIsKids] = useState(false)
-  const [selectedAvatarColor, setSelectedAvatarColor] = useState('red')
-  const [error, setError] = useState('')
-
-  // Edit profile states
-  const [isManaging, setIsManaging] = useState(false)
-  const [editingProfile, setEditingProfile] = useState<UserProfile | null>(null)
-  const [editName, setEditName] = useState('')
   const [editIsKids, setEditIsKids] = useState(false)
 
   const handleCreate = () => {
@@ -17168,6 +17127,7 @@ type LordScreenProps = {
   savedAdultEmbedMovies?: Movie[]
   currentUser?: UserInfo | null
   profiles?: UserProfile[]
+  serverNames?: Record<string, string>
   activeTab?: LordTab
   onTabChange?: (tab: LordTab) => void
   tabQueries?: Record<LordTab, string>
@@ -17210,6 +17170,7 @@ export function LordScreen({
   savedAdultEmbedMovies: _savedAdultEmbedMovies = [],
   currentUser,
   profiles: _profiles = [],
+  serverNames,
   activeTab: activeTabProp = 'collection',
   onTabChange,
   tabQueries: tabQueriesProp,
@@ -17402,6 +17363,10 @@ export function LordScreen({
     onPlay(movie)
   }
 
+  const pornTabLabel = serverNames?.upload18?.trim() || 'Porn'
+  const indianTabLabel = serverNames?.eporner?.trim() || 'Indian'
+  const adultTabLabel = serverNames?.phub4?.trim() || 'Adult'
+
   const isYtPhubTab =
     activeLordTab === 'phub2' ||
     activeLordTab === 'phub3' ||
@@ -17453,7 +17418,7 @@ export function LordScreen({
               onClick={() => setActiveLordTab('phub2')}
             >
               <Code size={15} />
-              <span>PHub 2</span>
+              <span>{pornTabLabel}</span>
             </button>
             <button
               className={`lord-tab-btn ${activeLordTab === 'phub3' ? 'is-active' : ''}`}
@@ -17461,7 +17426,7 @@ export function LordScreen({
               onClick={() => setActiveLordTab('phub3')}
             >
               <Code size={15} />
-              <span>PHub 3</span>
+              <span>{indianTabLabel}</span>
             </button>
             <button
               className={`lord-tab-btn ${activeLordTab === 'phub4' ? 'is-active' : ''}`}
@@ -17471,7 +17436,7 @@ export function LordScreen({
               onFocus={() => prefetchPhub4Catalog()}
             >
               <Sparkles size={15} />
-              <span>PHub 4</span>
+              <span>{adultTabLabel}</span>
             </button>
             <button
               className={`lord-tab-btn ${activeLordTab === 'jav' ? 'is-active' : ''}`}
@@ -17491,11 +17456,11 @@ export function LordScreen({
             onClick={() => {
               const tabName =
                 activeLordTab === 'phub2'
-                  ? 'PHub 2'
+                  ? pornTabLabel
                   : activeLordTab === 'phub3'
-                    ? 'PHub 3'
+                    ? indianTabLabel
                     : activeLordTab === 'phub4'
-                      ? 'PHub 4'
+                      ? adultTabLabel
                       : activeLordTab === 'jav'
                         ? 'JAV'
                         : 'Hentai'
@@ -17550,11 +17515,11 @@ export function LordScreen({
                 className="lord-search-input"
                 placeholder={
                   activeLordTab === 'phub2'
-                    ? 'Search PHub 2 videos…'
+                    ? `Search ${pornTabLabel} videos…`
                     : activeLordTab === 'phub3'
-                      ? 'Search PHub 3 (Eporner)…'
+                      ? `Search ${indianTabLabel} videos…`
                       : activeLordTab === 'phub4'
-                        ? 'Search PHub 4 (4K Library)…'
+                        ? `Search ${adultTabLabel} (4K Library)…`
                         : activeLordTab === 'jav'
                           ? 'Search JAV codes, titles…'
                           : 'Titles, genres…'
@@ -17639,10 +17604,11 @@ export function LordScreen({
         )}
       </div>
 
-      {/* Keep PHub 4 tab alive once visited so tab switching is instant with 0ms delay */}
+      {/* Keep Adult (PHub 4) tab alive once visited so tab switching is instant with 0ms delay */}
       <div style={{ display: activeLordTab === 'phub4' ? 'block' : 'none' }}>
         {(visitedPhub4 || activeLordTab === 'phub4') && (
           <LordPhub4Section
+            tabDisplayName={adultTabLabel}
             searchQuery={tabQueries.phub4}
             page={tabPages.phub4 || 1}
             onPageChange={(p) => handleTabPageChange('phub4', p)}
@@ -17663,6 +17629,7 @@ export function LordScreen({
         <LordPhubSection
           key="phub-2"
           serverMode="xvidapi"
+          tabDisplayName={pornTabLabel}
           searchQuery={tabQueries.phub2}
           page={tabPages.phub2 || 1}
           onPageChange={(p) => handleTabPageChange('phub2', p)}
@@ -17682,6 +17649,7 @@ export function LordScreen({
         <LordPhubSection
           key="phub-3"
           serverMode="eporner"
+          tabDisplayName={indianTabLabel}
           searchQuery={tabQueries.phub3}
           page={tabPages.phub3 || 1}
           onPageChange={(p) => handleTabPageChange('phub3', p)}
@@ -17802,7 +17770,7 @@ export function LordScreen({
             onClick={() => setActiveLordTab('phub2')}
           >
             <Code size={16} />
-            <span>PHub 2</span>
+            <span>{pornTabLabel}</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'phub3' ? ' is-active' : ''}`}
@@ -17810,7 +17778,7 @@ export function LordScreen({
             onClick={() => setActiveLordTab('phub3')}
           >
             <Code size={16} />
-            <span>PHub 3</span>
+            <span>{indianTabLabel}</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'phub4' ? ' is-active' : ''}`}
@@ -17818,7 +17786,7 @@ export function LordScreen({
             onClick={() => setActiveLordTab('phub4')}
           >
             <Sparkles size={16} />
-            <span>PHub 4</span>
+            <span>{adultTabLabel}</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'jav' ? ' is-active' : ''}`}
@@ -19024,6 +18992,7 @@ function LordPhubSection({
   onRemoveWatchlist,
   onToggleSave,
   serverMode = 'pornapi',
+  tabDisplayName,
 }: {
   searchQuery?: string
   page?: number
@@ -19040,6 +19009,7 @@ function LordPhubSection({
   onRemoveWatchlist?: (movie: Movie) => void
   onToggleSave?: (movie: Movie) => void
   serverMode?: 'pornapi' | 'xvidapi' | 'eporner'
+  tabDisplayName?: string
 }) {
   const isXvid = serverMode === 'xvidapi'
   const isEporner = serverMode === 'eporner'
@@ -19440,7 +19410,7 @@ function LordPhubSection({
     onPlay({ ...movie, embedUrl })
   }
 
-  const sectionLabel = isEporner ? 'PHub 3' : isXvid ? 'PHub 2' : 'PHub 1'
+  const sectionLabel = tabDisplayName?.trim() || (isEporner ? 'Indian' : isXvid ? 'Porn' : 'PHub 1')
   const savedIds = useMemo(() => new Set(savedMovies.map((m) => m.id)), [savedMovies])
   const continueProgressMap = useMemo(() => {
     const map = new Map<string, number>()
@@ -19487,9 +19457,9 @@ function LordPhubSection({
   const heroItem = rotatedVideos.length > 0 ? rotatedVideos[0] : null
   const heroMovie = heroItem ? pornApiToMovieHelper(heroItem, undefined, serverMode) : null
   const sectionBadge = isEporner
-    ? 'PHub 3 · Eporner HD'
+    ? `${sectionLabel} · Eporner HD`
     : isXvid
-      ? 'PHub 2 · Upload18'
+      ? `${sectionLabel} · Upload18`
       : 'PHub 1 · 4K Fast Player'
 
   return (
@@ -20051,6 +20021,7 @@ function LordJavSection({
 }
 
 function LordPhub4Section({
+  tabDisplayName = 'Adult',
   searchQuery = '',
   page: pageProp = 1,
   onPageChange,
@@ -20064,6 +20035,7 @@ function LordPhub4Section({
   onRemoveWatchlist,
   onToggleSave,
 }: {
+  tabDisplayName?: string
   searchQuery?: string
   page?: number
   onPageChange?: (page: number) => void
@@ -20188,7 +20160,7 @@ function LordPhub4Section({
         }
       } catch {
         if (active && videos.length === 0) {
-          setError('Failed to load PHub 4 catalog. Please try again.')
+          setError(`Failed to load ${tabDisplayName || 'Adult'} catalog. Please try again.`)
         }
       } finally {
         if (active) setLoading(false)
@@ -20247,6 +20219,8 @@ function LordPhub4Section({
     return map
   }, [continueMovies])
 
+  const adultLabel = tabDisplayName?.trim() || 'Adult'
+
   const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
     return rotatedVideos.map((video) => {
       const movie = phub4ToMovie(video)
@@ -20256,7 +20230,7 @@ function LordPhub4Section({
         video.network?.name ||
         video.actors?.[0]?.name ||
         firstTag ||
-        'PHub 4'
+        adultLabel
       const relTime = formatYtRelativeTime(video.release_date || video.updated_at)
       const fallbackTag = video.has_4k ? '4K UHD' : firstTag || 'HD'
 
@@ -20275,7 +20249,7 @@ function LordPhub4Section({
         progress: continueProgressMap.get(movie.id),
       }
     })
-  }, [rotatedVideos, continueProgressMap])
+  }, [rotatedVideos, continueProgressMap, adultLabel])
 
   const heroVideo = rotatedVideos.length > 0 ? rotatedVideos[0] : null
   const heroMovie = heroVideo ? phub4ToMovie(heroVideo) : null
@@ -20286,7 +20260,7 @@ function LordPhub4Section({
         <LordPhubHero
           movie={heroMovie}
           badgeIcon={<Sparkles size={14} />}
-          badgeText={heroVideo?.channel?.name || (heroVideo?.has_4k ? 'PHub 4 · 4K UHD' : 'PHub 4 HD')}
+          badgeText={heroVideo?.channel?.name || (heroVideo?.has_4k ? `${adultLabel} · 4K UHD` : `${adultLabel} HD`)}
           metaText={`${heroMovie.cast.slice(0, 3).join(', ') || heroMovie.director} · ${heroMovie.runtime || 'Full Video'} · ${heroVideo?.has_4k ? '4K Ultra HD' : 'Full HD'}`}
           fallbackThumb={heroVideo?.poster?.local_url}
           onPlay={() => onPlay(heroMovie)}
@@ -20309,7 +20283,7 @@ function LordPhub4Section({
       {!searchQuery.trim() && continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
         <div style={{ marginBottom: 24 }}>
           <ContinueWatchingRail
-            title="Continue Watching PHub 4"
+            title={`Continue Watching ${adultLabel}`}
             movies={continueMovies}
             onOpenDetail={onPlay}
             onMarkWatched={onMarkWatched}
@@ -20327,7 +20301,7 @@ function LordPhub4Section({
           active: selectedCategory === cat.slug,
         }))}
         onSelect={(slug) => setSelectedCategory(slug)}
-        ariaLabel="PHub 4 categories"
+        ariaLabel={`${adultLabel} categories`}
         filterOpen={filtersOpen}
         hasActiveSubFilter={only4k || orderby !== 'views'}
         onToggleFilters={() => setFiltersOpen((prev) => !prev)}
@@ -20372,7 +20346,7 @@ function LordPhub4Section({
       </YtCategoryChipsBar>
 
       {loading && ytCardItems.length === 0 ? (
-        <div className="yt-home-skeleton-grid" aria-label="Loading PHub 4 catalog">
+        <div className="yt-home-skeleton-grid" aria-label={`Loading ${adultLabel} catalog`}>
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={`phub4-skel-${i}`} className="yt-home-skeleton-card">
               <div className="yt-home-skeleton-thumb" />
