@@ -41,6 +41,10 @@ import {
   resolveAdultEmbedApiKey,
 } from './api/_lib/adultembed-core'
 import {
+  proxyAdultSectionRequest,
+  resolveAdultSectionApiKey,
+} from './api/_lib/adult-core'
+import {
   handlePhub4Webhook,
   proxyPhub4Request,
 } from './api/_lib/phub4-core'
@@ -2152,6 +2156,49 @@ function epornerDevProxy(): Plugin {
   }
 }
 
+function adultDevProxy(env: Record<string, string | undefined>): Plugin {
+  const apiKey = resolveAdultSectionApiKey(env)
+  return {
+    name: 'adult-dev-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/adult', async (req: IncomingMessage, res) => {
+        if (req.method && req.method !== 'GET' && req.method !== 'POST') {
+          sendJson(res, 405, { success: false, error: 'Method not allowed.' })
+          return
+        }
+
+        const requestUrl = new URL(req.url ?? '/', 'http://localhost')
+        try {
+          let bodyData: unknown = undefined
+          if (req.method === 'POST') {
+            const chunks: Buffer[] = []
+            for await (const chunk of req) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+            }
+            const raw = Buffer.concat(chunks).toString('utf8')
+            bodyData = raw ? JSON.parse(raw) : undefined
+          }
+          const originHeader = Array.isArray(req.headers.origin)
+            ? req.headers.origin[0]
+            : req.headers.origin
+          const result = await proxyAdultSectionRequest({
+            searchParams: requestUrl.searchParams,
+            apiKey,
+            siteUrl: originHeader || 'http://localhost:5173',
+            body: bodyData,
+            timeoutMs: 4500,
+          })
+          sendJson(res, result.status, result.data)
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Could not reach Adult API.'
+          sendJson(res, 502, { success: false, error: message })
+        }
+      })
+    },
+  }
+}
+
 function adultembedDevProxy(apiKey: string): Plugin {
   return {
     name: 'adultembed-dev-proxy',
@@ -2651,6 +2698,7 @@ export default defineConfig(({ mode }) => {
       anilistDevProxy(),
       phubDevProxy(env.PHUB_API_KEY),
       epornerDevProxy(),
+      adultDevProxy(env),
       adultembedDevProxy(resolveAdultEmbedApiKey(env)),
       omdbDevProxy(createOmdbApiKeys(env)),
       tmdbDevProxy(createTmdbAuthChain(env)),

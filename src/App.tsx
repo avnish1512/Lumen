@@ -221,6 +221,19 @@ import {
   phub4ToMovie,
 } from './phub4-api'
 import {
+  type AdultBrowseVideo,
+  type AdultCategoryPill,
+  INITIAL_ADULT_VIDEOS,
+  DEFAULT_ADULT_CATEGORIES,
+  getCachedAdultCatalog,
+  fetchAdultCatalog,
+  fetchAdultCategories,
+  fetchAdultRelated,
+  fetchAdultResolvedPlayer,
+  prefetchAdultCatalog,
+  adultVideoToMovie,
+} from './adult-api'
+import {
   readLordProxyEnabled,
 } from './vpn-api'
 import {
@@ -438,9 +451,12 @@ export function sanitizeMovieEmbed(movie: Movie): Movie {
     movie.label === 'PHub 2' ||
     movie.label === 'PHub 3' ||
     movie.label === 'PHub 4' ||
+    movie.label === 'Adult' ||
     movie.label === 'JAV' ||
     movie.label === 'AdultEmbed' ||
+    movie.id?.startsWith('adult-') ||
     movie.type === 'AdultEmbed Video' ||
+    movie.type === 'Adult Video' ||
     movie.type === 'PHub 1 Video' ||
     movie.type === 'PHub 4 Video' ||
     movie.isJav ||
@@ -1715,7 +1731,7 @@ export function isPhub2Movie(m?: Movie | null): boolean {
 export function isPhub1Movie(m?: Movie | null): boolean {
   if (!m) return false
   if (m.tmdbId) return false
-  if (isAdultEmbedMovie(m) || isPhub4Movie(m) || isPhub3Movie(m) || isPhub2Movie(m)) return false
+  if (isAdultSectionMovie(m) || isAdultEmbedMovie(m) || isPhub4Movie(m) || isPhub3Movie(m) || isPhub2Movie(m)) return false
   return Boolean(
     m.id?.startsWith('phub1-') ||
     m.label === 'PHub 1' ||
@@ -1731,13 +1747,25 @@ export function isPhub1Movie(m?: Movie | null): boolean {
 export function isPhubMovie(m?: Movie | null): boolean {
   if (!m) return false
   if (m.tmdbId) return false
-  if (isAdultEmbedMovie(m) || isPhub4Movie(m)) return false
+  if (isAdultSectionMovie(m) || isAdultEmbedMovie(m) || isPhub4Movie(m)) return false
   return isPhub1Movie(m) || isPhub2Movie(m) || isPhub3Movie(m)
+}
+
+export function isAdultSectionMovie(m?: Movie | null): boolean {
+  if (!m) return false
+  if (m.tmdbId) return false
+  return Boolean(
+    m.id?.startsWith('adult-') ||
+    m.label === 'Adult' ||
+    m.type === 'Adult Video' ||
+    m.hentaiSlug?.startsWith('adult-')
+  )
 }
 
 export function isAdultEmbedMovie(m?: Movie | null): boolean {
   if (!m) return false
   if (m.tmdbId) return false
+  if (isAdultSectionMovie(m)) return false
   return Boolean(
     m.id?.startsWith('ae-') ||
     m.label === 'AdultEmbed' ||
@@ -1764,7 +1792,7 @@ export function isPhub4Movie(m?: Movie | null): boolean {
 export function isJavMovie(m?: Movie | null): boolean {
   if (!m) return false
   if (m.tmdbId) return false
-  if (isAdultEmbedMovie(m) || isPhub4Movie(m)) return false
+  if (isAdultSectionMovie(m) || isAdultEmbedMovie(m) || isPhub4Movie(m)) return false
   return Boolean(
     m.id?.startsWith('jav-') ||
     m.label === 'JAV' ||
@@ -1780,6 +1808,7 @@ export function isHentaiMovie(m?: Movie | null): boolean {
     !isPhubMovie(m) &&
     !isJavMovie(m) &&
     !isAdultEmbedMovie(m) &&
+    !isAdultSectionMovie(m) &&
     !isPhub4Movie(m) &&
     Boolean(
       m.isHentaiOcean ||
@@ -1793,7 +1822,7 @@ export function isHentaiMovie(m?: Movie | null): boolean {
 export function isLordAdultMovie(movie?: Movie | null): boolean {
   if (!movie) return false
   if (movie.tmdbId) return false
-  return isJavMovie(movie) || isPhubMovie(movie) || isHentaiMovie(movie) || isAdultEmbedMovie(movie) || isPhub4Movie(movie)
+  return isJavMovie(movie) || isPhubMovie(movie) || isHentaiMovie(movie) || isAdultEmbedMovie(movie) || isPhub4Movie(movie) || isAdultSectionMovie(movie)
 }
 
 export const PORN_API_BASE_URL = 'https://porn-api.com/api/v1/public'
@@ -2286,8 +2315,8 @@ function movieMatches(left: Movie, right: Movie) {
     return false
   }
   if (leftAdult && rightAdult) {
-    const leftSection = isPhub1Movie(left) ? 'phub1' : isPhub2Movie(left) ? 'phub2' : isPhub3Movie(left) ? 'phub3' : isPhub4Movie(left) ? 'phub4' : isJavMovie(left) ? 'jav' : isAdultEmbedMovie(left) ? 'adultembed' : isHentaiMovie(left) ? 'hentai' : 'other'
-    const rightSection = isPhub1Movie(right) ? 'phub1' : isPhub2Movie(right) ? 'phub2' : isPhub3Movie(right) ? 'phub3' : isPhub4Movie(right) ? 'phub4' : isJavMovie(right) ? 'jav' : isAdultEmbedMovie(right) ? 'adultembed' : isHentaiMovie(right) ? 'hentai' : 'other'
+    const leftSection = isPhub1Movie(left) ? 'phub1' : isPhub2Movie(left) ? 'phub2' : isPhub3Movie(left) ? 'phub3' : isPhub4Movie(left) ? 'phub4' : isJavMovie(left) ? 'jav' : isAdultEmbedMovie(left) ? 'adultembed' : isAdultSectionMovie(left) ? 'adult' : isHentaiMovie(left) ? 'hentai' : 'other'
+    const rightSection = isPhub1Movie(right) ? 'phub1' : isPhub2Movie(right) ? 'phub2' : isPhub3Movie(right) ? 'phub3' : isPhub4Movie(right) ? 'phub4' : isJavMovie(right) ? 'jav' : isAdultEmbedMovie(right) ? 'adultembed' : isAdultSectionMovie(right) ? 'adult' : isHentaiMovie(right) ? 'hentai' : 'other'
     if (leftSection !== rightSection) {
       return false
     }
@@ -3704,6 +3733,30 @@ function App() {
     },
     [watchHistory, currentUser],
   )
+  const continueWatchingAdult = useMemo(
+    () => {
+      const removed = readRemovedHistory(currentUser)
+      return Object.entries(watchHistory)
+        .filter(
+          ([key, entry]) =>
+            !entry.completed &&
+            entry.progress < 100 &&
+            isAdultSectionMovie(entry.movie) &&
+            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
+        )
+        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
+        .slice(0, 12)
+        .map(([_, entry], index) => ({
+          ...entry.movie,
+          rank: index + 1,
+          progress: entry.progress,
+          progressSeconds: entry.progressSeconds,
+          durationSeconds: entry.durationSeconds,
+          completed: entry.completed,
+        }))
+    },
+    [watchHistory, currentUser],
+  )
   const savedLordList = useMemo(
     () =>
       Object.values(savedMovies).filter(
@@ -3757,6 +3810,13 @@ function App() {
     () =>
       Object.values(savedMovies).filter(
         (m) => isAdultEmbedMovie(m),
+      ),
+    [savedMovies],
+  )
+  const savedAdultList = useMemo(
+    () =>
+      Object.values(savedMovies).filter(
+        (m) => isAdultSectionMovie(m),
       ),
     [savedMovies],
   )
@@ -3868,6 +3928,7 @@ function App() {
   const [activeLordTab, setActiveLordTab] = useState<LordTab>('collection')
   const [lordTabQueries, setLordTabQueries] = useState<Record<LordTab, string>>({
     collection: '',
+    adult: '',
     phub: '',
     phub2: '',
     phub3: '',
@@ -3877,6 +3938,7 @@ function App() {
   })
   const [lordTabPages, setLordTabPages] = useState<Record<LordTab, number>>({
     collection: 1,
+    adult: 1,
     phub: 1,
     phub2: 1,
     phub3: 1,
@@ -5088,7 +5150,9 @@ function App() {
         setDetailBackScreen('lord')
       }
 
-      if (isAdultEmbedMovie(safeMovie)) {
+      if (isAdultSectionMovie(safeMovie)) {
+        setActiveLordTab('adult')
+      } else if (isAdultEmbedMovie(safeMovie)) {
         setActiveLordTab('adultembed')
       } else if (isPhub4Movie(safeMovie)) {
         setActiveLordTab('phub4')
@@ -5147,7 +5211,9 @@ function App() {
       const newDetailBackScreen = isLordAdultMovie(safeMovie) && prevScreen !== 'lord' ? 'lord' : prevScreen
       setDetailBackScreen(newDetailBackScreen)
 
-      if (isAdultEmbedMovie(safeMovie)) {
+      if (isAdultSectionMovie(safeMovie)) {
+        setActiveLordTab('adult')
+      } else if (isAdultEmbedMovie(safeMovie)) {
         setActiveLordTab('adultembed')
       } else if (isPhub4Movie(safeMovie)) {
         setActiveLordTab('phub4')
@@ -6041,8 +6107,10 @@ function App() {
           ? isLordAdultMovie(entry.movie)
           : tab === 'jav'
             ? isJavMovie(entry.movie)
-            : tab === 'adultembed'
-              ? isAdultEmbedMovie(entry.movie)
+            : tab === 'adult'
+              ? isAdultSectionMovie(entry.movie)
+              : tab === 'adultembed'
+                ? isAdultEmbedMovie(entry.movie)
               : tab === 'phub'
                 ? isPhub1Movie(entry.movie)
                 : tab === 'phub2'
@@ -6791,6 +6859,7 @@ function App() {
             continuePhub4Movies={continueWatchingPhub4}
             continueJavMovies={continueWatchingJav}
             continueAdultEmbedMovies={continueWatchingAdultEmbed}
+            continueAdultMovies={continueWatchingAdult}
             savedMovies={savedLordList}
             savedPhubMovies={savedPhubList}
             savedPhub1Movies={savedPhub1List}
@@ -6799,6 +6868,7 @@ function App() {
             savedPhub4Movies={savedPhub4List}
             savedJavMovies={savedJavList}
             savedAdultEmbedMovies={savedAdultEmbedList}
+            savedAdultMovies={savedAdultList}
             currentUser={currentUser}
             activeTab={activeLordTab}
             onTabChange={setActiveLordTab}
@@ -9844,6 +9914,7 @@ function WatchScreen({
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
+  const isAdultSectionVideo = isAdultSectionMovie(movie)
   const isAdultEmbedVideo = isAdultEmbedMovie(movie)
   const isPhub4Video = isPhub4Movie(movie)
   const isJavVideo = isJavMovie(movie)
@@ -9852,12 +9923,13 @@ function WatchScreen({
   const isPhub1Video = isPhub1Movie(movie)
   const isPhubVideo = isPhubMovie(movie)
   const isHentai = isHentaiMovie(movie)
-  const isTmdbTitle = !isHentai && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isPhubVideo && !movie.isAnime && !movie.anilistId && !!movie.tmdbId
+  const isTmdbTitle = !isHentai && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && !isPhubVideo && !movie.isAnime && !movie.anilistId && !!movie.tmdbId
   const isAnimeMovie =
     !isTmdbTitle &&
     !isHentai &&
     !isJavVideo &&
     !isAdultEmbedVideo &&
+    !isAdultSectionVideo &&
     !isPhub4Video &&
     !isPhubVideo &&
     Boolean(
@@ -9892,9 +9964,11 @@ function WatchScreen({
     ? (starProvider ?? (isAnimeMovie ? enabledAnimeFallback : enabledMainstreamFallback))
     : rawChosenProvider
 
-  const activeProviderId: StreamProvider = isAdultEmbedVideo
-    ? 'adultembed'
-    : isPhub4Video
+  const activeProviderId: StreamProvider = isAdultSectionVideo
+    ? 'adult'
+    : isAdultEmbedVideo
+      ? 'adultembed'
+      : isPhub4Video
       ? 'phub4'
       : isJavVideo
         ? 'apijav'
@@ -9965,7 +10039,7 @@ function WatchScreen({
   }, [currentDownloadKey])
 
   const handleWatchDownload = async () => {
-    if (isPhubVideo || isJavVideo || isAdultEmbedVideo || isPhub4Video || isHentai) return
+    if (isPhubVideo || isJavVideo || isAdultEmbedVideo || isAdultSectionVideo || isPhub4Video || isHentai) return
     setIsWatchDownloading(true)
     try {
       let tmdbId = watchTargetTmdbId || movie.tmdbId
@@ -10029,6 +10103,26 @@ function WatchScreen({
   }, [isJavVideo, movie.id, movie.genres])
 
   const [adultEmbedRelated, setAdultEmbedRelated] = useState<Movie[]>([])
+  const [adultSectionRelated, setAdultSectionRelated] = useState<Movie[]>([])
+
+  useEffect(() => {
+    if (!isAdultSectionVideo) return
+    let active = true
+    void fetchAdultRelated(movie.id, 16).then((items) => {
+      if (active && items.length > 0) {
+        setAdultSectionRelated(items.map(adultVideoToMovie).filter((m) => m.id !== movie.id))
+      } else if (active) {
+        setAdultSectionRelated(INITIAL_ADULT_VIDEOS.map(adultVideoToMovie).filter((m) => m.id !== movie.id))
+      }
+    }).catch(() => {
+      if (active) {
+        setAdultSectionRelated(INITIAL_ADULT_VIDEOS.map(adultVideoToMovie).filter((m) => m.id !== movie.id))
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [isAdultSectionVideo, movie.id])
 
   useEffect(() => {
     if (!isAdultEmbedVideo) return
@@ -10079,6 +10173,8 @@ function WatchScreen({
   const [resolvedPhubEmbed, setResolvedPhubEmbed] = useState<string | undefined>(movie.embedUrl)
   const [adultEmbedHost, setAdultEmbedHost] = useState<'auto' | 'pornalizer.app' | 'adultembed.com'>('auto')
   const [resolvedAdultEmbedUrl, setResolvedAdultEmbedUrl] = useState<string | undefined>(undefined)
+  const [adultSectionHost, setAdultSectionHost] = useState<'auto' | 'pornalizer.app' | 'adultembed.com'>('auto')
+  const [resolvedAdultSectionUrl, setResolvedAdultSectionUrl] = useState<string | undefined>(undefined)
   const [phub4Resolved, setPhub4Resolved] = useState<Phub4ResolvedPlayerResult | null>(null)
   const [phub4SelectedQuality, setPhub4SelectedQuality] = useState<string>('')
   const [phub4Resolving, setPhub4Resolving] = useState<boolean>(false)
@@ -10088,11 +10184,39 @@ function WatchScreen({
   useEffect(() => {
     setAdultEmbedHost('auto')
     setResolvedAdultEmbedUrl(undefined)
+    setAdultSectionHost('auto')
+    setResolvedAdultSectionUrl(undefined)
     setPhub4Resolved(null)
     setPhub4SelectedQuality('')
     setPhub4PreferEmbed(false)
     setPhub4Resolving(isPhub4Video)
   }, [movie.id, isPhub4Video])
+
+  useEffect(() => {
+    if (!isAdultSectionVideo) {
+      setResolvedAdultSectionUrl(undefined)
+      return
+    }
+    const cleanId = (movie.hentaiSlug || movie.id).replace(/^adult-/, '').trim()
+    if (adultSectionHost !== 'auto') {
+      setResolvedAdultSectionUrl(`https://${adultSectionHost}/player/embed/${encodeURIComponent(cleanId)}/`)
+      return
+    }
+    let active = true
+    const controller = new AbortController()
+    void fetchAdultResolvedPlayer(cleanId, controller.signal).then((resolved) => {
+      if (!active || !resolved) return
+      if (resolved.directVideoUrl) {
+        setResolvedAdultSectionUrl(resolved.directVideoUrl)
+      } else if (resolved.signedPlayerUrl || resolved.embedUrl) {
+        setResolvedAdultSectionUrl(resolved.signedPlayerUrl || resolved.embedUrl)
+      }
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [isAdultSectionVideo, movie.id, movie.hentaiSlug, adultSectionHost])
 
   useEffect(() => {
     if (!isPhub4Video) {
@@ -10273,13 +10397,14 @@ function WatchScreen({
     return () => {
       active = false
     }
-  }, [movie.id, movie.title, movie.genres, movie.cast, movie.anilistId, movie.tmdbId, isJavVideo, isAdultEmbedVideo, isPhub4Video, isPhubVideo, isPhub2Video, isPhub3Video])
+  }, [movie.id, movie.title, movie.genres, movie.cast, movie.anilistId, movie.tmdbId, isJavVideo, isAdultEmbedVideo, isAdultSectionVideo, isPhub4Video, isPhubVideo, isPhub2Video, isPhub3Video])
 
   const relatedList = useMemo(() => {
     const isAdultMovie = (m: Movie) =>
       Boolean(
         isPhubMovie(m) ||
         isPhub4Movie(m) ||
+        isAdultSectionMovie(m) ||
         isJavMovie(m) ||
         isAdultEmbedMovie(m) ||
         isHentaiMovie(m) ||
@@ -10452,6 +10577,22 @@ function WatchScreen({
       return result.slice(0, 16)
     }
 
+    if (isAdultSectionVideo) {
+      const pool = [
+        ...adultSectionRelated,
+        ...INITIAL_ADULT_VIDEOS.map(adultVideoToMovie).filter((m) => m.id !== movie.id),
+      ]
+      const seen = new Set<string>()
+      const result: Movie[] = []
+      for (const item of pool) {
+        if (!seen.has(String(item.id)) && item.id !== movie.id) {
+          seen.add(String(item.id))
+          result.push(item)
+        }
+      }
+      return result.slice(0, 16)
+    }
+
     if (isAdultEmbedVideo && adultEmbedRelated.length > 0) {
       return adultEmbedRelated.slice(0, 16)
     }
@@ -10503,7 +10644,7 @@ function WatchScreen({
     }
 
     return combined.slice(0, 16)
-  }, [liveRelated, isPhub3Video, isPhub2Video, isPhub1Video, phubRelated, isPhub4Video, phub4Related, isJavVideo, javRelated, isAdultEmbedVideo, adultEmbedRelated, isHentai, hentaiRelated, movie.id, movie.title, movie.genres, relatedMovies])
+  }, [liveRelated, isPhub3Video, isPhub2Video, isPhub1Video, phubRelated, isPhub4Video, phub4Related, isJavVideo, javRelated, isAdultEmbedVideo, adultEmbedRelated, isAdultSectionVideo, adultSectionRelated, isHentai, hentaiRelated, movie.id, movie.title, movie.genres, relatedMovies])
 
   const [episode, setEpisode] = useState(movie.streamEpisode ?? 1)
   const [season, setSeason] = useState(movie.streamSeason ?? 1)
@@ -10545,13 +10686,15 @@ function WatchScreen({
       streamLanguage: language,
       embedUrl: isPhubVideo
         ? (resolvedPhubEmbed || movie.embedUrl)
-        : isAdultEmbedVideo
-          ? (resolvedAdultEmbedUrl || movie.embedUrl)
-          : isPhub4Video
-            ? (selectedPhub4StreamUrl || (phub4Resolving ? undefined : movie.embedUrl))
-            : (isJavVideo || isHentai ? movie.embedUrl : undefined),
+        : isAdultSectionVideo
+          ? (resolvedAdultSectionUrl || movie.embedUrl)
+          : isAdultEmbedVideo
+            ? (resolvedAdultEmbedUrl || movie.embedUrl)
+            : isPhub4Video
+              ? (selectedPhub4StreamUrl || (phub4Resolving ? undefined : movie.embedUrl))
+              : (isJavVideo || isHentai ? movie.embedUrl : undefined),
     }),
-    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
+    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultSectionUrl, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultSectionVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
   )
 
   // Playback position resume & sync
@@ -11209,12 +11352,12 @@ function WatchScreen({
   const renderSimilarsOrMoreVideos = () => {
     if (relatedList.length === 0) return null
 
-    if (isPhubVideo || isAdultEmbedVideo || isPhub4Video) {
-      // Same 3-column YouTube-style rows & cards as PHub 1 / PHub 2 / PHub 4 home sections
+    if (isPhubVideo || isAdultEmbedVideo || isAdultSectionVideo || isPhub4Video) {
+      // Same 3-column YouTube-style rows & cards as PHub / Adult home sections
       const moreVideos = relatedList.slice(0, 9)
       const moreYtItems: YtPhubCardItem[] = moreVideos.map((m, idx) => {
         const channelName = cleanHtmlEntities(
-          m.genres?.[0] || m.label || (isAdultEmbedVideo ? 'PHub 1' : isPhub4Video ? 'PHub 4' : 'PHub'),
+          m.genres?.[0] || m.label || (isAdultSectionVideo ? 'Adult' : isAdultEmbedVideo ? 'PHub 1' : isPhub4Video ? 'PHub 4' : 'PHub'),
         )
         const duration =
           m.runtime && m.runtime !== '4K' && m.runtime !== 'HD' ? m.runtime : undefined
@@ -11706,12 +11849,13 @@ function WatchScreen({
               activeProviderId === 'apijav' ||
               activeProviderId === 'eporner' ||
               activeProviderId === 'adultembed' ||
+              activeProviderId === 'adult' ||
               activeProviderId === 'phub4'
               ? 'origin'
               : 'no-referrer'
           }
           sandbox={
-            streamSandboxEnabled && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'phub4'
+            streamSandboxEnabled && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'adult' && activeProviderId !== 'phub4'
               ? 'allow-forms allow-presentation allow-same-origin allow-scripts'
               : undefined
           }
@@ -11882,7 +12026,7 @@ function WatchScreen({
             <Metadata movie={movie} />
 
             <div className="watch-actions-row">
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isHentai && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && !isHentai && (
                 <button
                   type="button"
                   className="watch-mylist-btn"
@@ -11910,7 +12054,7 @@ function WatchScreen({
                 <span>{isSaved ? 'Saved' : 'My List'}</span>
               </button>
 
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && (
                 <button
                   type="button"
                   className={`watch-mylist-btn watch-like-btn${isLiked ? ' is-liked' : ''}`}
@@ -11923,7 +12067,7 @@ function WatchScreen({
                 </button>
               )}
 
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isPartyGuest && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && !isPartyGuest && (
                 <button
                   type="button"
                   className={`watch-mylist-btn watch-sandbox-btn${streamSandboxEnabled ? ' is-sandbox-active' : ''}`}
@@ -11941,31 +12085,34 @@ function WatchScreen({
             {!isPartyGuest && (
               <div className="server-selector watch-server-grid" role="radiogroup" aria-label="Streaming server">
                 {(() => {
-                  const filteredOptions = isAdultEmbedVideo
-                    ? streamProviderOptions.filter((provider) => provider.id === 'adultembed')
-                    : isPhub4Video
-                      ? streamProviderOptions.filter((provider) => provider.id === 'phub4')
-                      : isJavVideo
-                        ? streamProviderOptions.filter((provider) => provider.id === 'apijav')
-                        : isPhub3Video
-                          ? streamProviderOptions.filter((provider) => provider.id === 'eporner')
-                          : isPhub2Video
-                            ? streamProviderOptions.filter((provider) => provider.id === 'upload18')
-                            : isPhub1Video
-                              ? streamProviderOptions.filter((provider) => provider.id === 'phubplay')
-                              : isHentai
-                                ? streamProviderOptions.filter((provider) => provider.id === 'oceanplay')
-                                : streamProviderOptions.filter((provider) => {
-                                  if (
-                                    provider.id === 'oceanplay' ||
-                                    provider.id === 'apijav' ||
-                                    provider.id === 'phubplay' ||
-                                    provider.id === 'upload18' ||
-                                    provider.id === 'eporner' ||
-                                    provider.id === 'adultembed' ||
-                                    provider.id === 'phub4'
-                                  )
-                                    return false
+                  const filteredOptions = isAdultSectionVideo
+                    ? streamProviderOptions.filter((provider) => provider.id === 'adult')
+                    : isAdultEmbedVideo
+                      ? streamProviderOptions.filter((provider) => provider.id === 'adultembed')
+                      : isPhub4Video
+                        ? streamProviderOptions.filter((provider) => provider.id === 'phub4')
+                        : isJavVideo
+                          ? streamProviderOptions.filter((provider) => provider.id === 'apijav')
+                          : isPhub3Video
+                            ? streamProviderOptions.filter((provider) => provider.id === 'eporner')
+                            : isPhub2Video
+                              ? streamProviderOptions.filter((provider) => provider.id === 'upload18')
+                              : isPhub1Video
+                                ? streamProviderOptions.filter((provider) => provider.id === 'phubplay')
+                                : isHentai
+                                  ? streamProviderOptions.filter((provider) => provider.id === 'oceanplay')
+                                  : streamProviderOptions.filter((provider) => {
+                                    if (
+                                      provider.id === 'oceanplay' ||
+                                      provider.id === 'apijav' ||
+                                      provider.id === 'phubplay' ||
+                                      provider.id === 'upload18' ||
+                                      provider.id === 'eporner' ||
+                                      provider.id === 'adultembed' ||
+                                      provider.id === 'phub4' ||
+                                      provider.id === 'adult'
+                                    )
+                                      return false
                                 if (!isAdmin && disabledList.includes(provider.id)) {
                                   return false
                                 }
@@ -11988,6 +12135,24 @@ function WatchScreen({
                         <span className="provider-logo">M2</span>
                         <span className="provider-name">
                           {adultEmbedHost === 'adultembed.com' ? 'Mirror Active' : 'Switch Mirror'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : isAdultSectionVideo ? (
+                    <div key="adult-mirror-switch" className="server-option-wrapper">
+                      <button
+                        className={`server-option${adultSectionHost === 'adultembed.com' ? ' active' : ''}`}
+                        type="button"
+                        title="Switch Adult player host between Pornalizer and AdultEmbed Mirror"
+                        onClick={() =>
+                          setAdultSectionHost((prev) =>
+                            prev === 'adultembed.com' ? 'pornalizer.app' : 'adultembed.com',
+                          )
+                        }
+                      >
+                        <span className="provider-logo">M2</span>
+                        <span className="provider-name">
+                          {adultSectionHost === 'adultembed.com' ? 'Mirror Active' : 'Switch Mirror'}
                         </span>
                       </button>
                     </div>
@@ -12134,31 +12299,34 @@ function WatchScreen({
             <div className="anime-server-row">
               <div className="server-selector anime-inline-servers" role="radiogroup" aria-label="Streaming server">
                 {(() => {
-                  const filteredOptions = isAdultEmbedVideo
-                    ? streamProviderOptions.filter((provider) => provider.id === 'adultembed')
-                    : isPhub4Video
-                      ? streamProviderOptions.filter((provider) => provider.id === 'phub4')
-                      : isJavVideo
-                        ? streamProviderOptions.filter((provider) => provider.id === 'apijav')
-                        : isPhub3Video
-                          ? streamProviderOptions.filter((provider) => provider.id === 'eporner')
-                          : isPhub2Video
-                            ? streamProviderOptions.filter((provider) => provider.id === 'upload18')
-                            : isPhub1Video
-                              ? streamProviderOptions.filter((provider) => provider.id === 'phubplay')
-                              : isHentai
-                                ? streamProviderOptions.filter((provider) => provider.id === 'oceanplay')
-                                : streamProviderOptions.filter((provider) => {
-                                  if (
-                                    provider.id === 'oceanplay' ||
-                                    provider.id === 'apijav' ||
-                                    provider.id === 'phubplay' ||
-                                    provider.id === 'upload18' ||
-                                    provider.id === 'eporner' ||
-                                    provider.id === 'adultembed' ||
-                                    provider.id === 'phub4'
-                                  )
-                                    return false
+                  const filteredOptions = isAdultSectionVideo
+                    ? streamProviderOptions.filter((provider) => provider.id === 'adult')
+                    : isAdultEmbedVideo
+                      ? streamProviderOptions.filter((provider) => provider.id === 'adultembed')
+                      : isPhub4Video
+                        ? streamProviderOptions.filter((provider) => provider.id === 'phub4')
+                        : isJavVideo
+                          ? streamProviderOptions.filter((provider) => provider.id === 'apijav')
+                          : isPhub3Video
+                            ? streamProviderOptions.filter((provider) => provider.id === 'eporner')
+                            : isPhub2Video
+                              ? streamProviderOptions.filter((provider) => provider.id === 'upload18')
+                              : isPhub1Video
+                                ? streamProviderOptions.filter((provider) => provider.id === 'phubplay')
+                                : isHentai
+                                  ? streamProviderOptions.filter((provider) => provider.id === 'oceanplay')
+                                  : streamProviderOptions.filter((provider) => {
+                                    if (
+                                      provider.id === 'oceanplay' ||
+                                      provider.id === 'apijav' ||
+                                      provider.id === 'phubplay' ||
+                                      provider.id === 'upload18' ||
+                                      provider.id === 'eporner' ||
+                                      provider.id === 'adultembed' ||
+                                      provider.id === 'phub4' ||
+                                      provider.id === 'adult'
+                                    )
+                                      return false
                                 if (!isAdmin && disabledList.includes(provider.id)) {
                                   return false
                                 }
@@ -12273,7 +12441,7 @@ function WatchScreen({
                 </button>
               )}
 
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isHentai && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && !isHentai && (
                 <button
                   type="button"
                   className="watch-mylist-btn watch-icon-only-btn"
@@ -12301,7 +12469,7 @@ function WatchScreen({
                 {isSaved ? <Check /> : <Plus />}
               </button>
 
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && (
                 <button
                   type="button"
                   className={`watch-mylist-btn watch-like-btn watch-icon-only-btn${isLiked ? ' is-liked' : ''}`}
@@ -12314,7 +12482,7 @@ function WatchScreen({
                 </button>
               )}
 
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isPartyGuest && (
+              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isAdultSectionVideo && !isPhub4Video && !isPartyGuest && (
                 <button
                   type="button"
                   className={`watch-mylist-btn watch-sandbox-btn watch-icon-only-btn${streamSandboxEnabled ? ' is-sandbox-active' : ''}`}
@@ -15361,6 +15529,7 @@ type ContinueWatchingRailProps = MovieRailProps & {
   onRemoveWatchlist?: (movie: Movie) => void
   isJavSection?: boolean
   isAdultEmbedSection?: boolean
+  isAdultSection?: boolean
   isPhubSection?: boolean
   isPhub1Section?: boolean
   isPhub2Section?: boolean
@@ -15383,6 +15552,7 @@ function ContinueWatchingRail({
   onRemoveContinue,
   isJavSection = false,
   isAdultEmbedSection = false,
+  isAdultSection = false,
   isPhubSection = false,
   isPhub1Section = false,
   isPhub2Section = false,
@@ -15399,6 +15569,9 @@ function ContinueWatchingRail({
     }
     if (isJavSection) {
       return movies.filter(isJavMovie)
+    }
+    if (isAdultSection) {
+      return movies.filter(isAdultSectionMovie)
     }
     if (isAdultEmbedSection) {
       return movies.filter(isAdultEmbedMovie)
@@ -15419,7 +15592,7 @@ function ContinueWatchingRail({
       return movies.filter(isPhubMovie)
     }
     return movies.filter((m) => !isLordAdultMovie(m))
-  }, [movies, isJavSection, isAdultEmbedSection, isPhubSection, isPhub1Section, isPhub2Section, isPhub3Section, isPhub4Section, isLordSection])
+  }, [movies, isJavSection, isAdultSection, isAdultEmbedSection, isPhubSection, isPhub1Section, isPhub2Section, isPhub3Section, isPhub4Section, isLordSection])
 
   useEffect(() => {
     if (!menuState) {
@@ -17152,7 +17325,7 @@ function SetLordPinModal({ currentUser, onClose, onSuccess }: SetLordPinModalPro
   )
 }
 
-export type LordTab = 'collection' | 'phub' | 'phub2' | 'phub3' | 'phub4' | 'jav' | 'adultembed'
+export type LordTab = 'collection' | 'adult' | 'phub' | 'phub2' | 'phub3' | 'phub4' | 'jav' | 'adultembed'
 
 type LordScreenProps = {
   movies: Movie[]
@@ -17166,6 +17339,7 @@ type LordScreenProps = {
   continuePhub4Movies?: Movie[]
   continueJavMovies?: Movie[]
   continueAdultEmbedMovies?: Movie[]
+  continueAdultMovies?: Movie[]
   savedMovies?: Movie[]
   savedPhubMovies?: Movie[]
   savedPhub1Movies?: Movie[]
@@ -17174,6 +17348,7 @@ type LordScreenProps = {
   savedPhub4Movies?: Movie[]
   savedJavMovies?: Movie[]
   savedAdultEmbedMovies?: Movie[]
+  savedAdultMovies?: Movie[]
   currentUser?: UserInfo | null
   profiles?: UserProfile[]
   activeTab?: LordTab
@@ -17208,6 +17383,7 @@ export function LordScreen({
   continuePhub4Movies = [],
   continueJavMovies = [],
   continueAdultEmbedMovies = [],
+  continueAdultMovies = [],
   savedMovies = [],
   savedPhubMovies: _savedPhubMovies = [],
   savedPhub1Movies: _savedPhub1Movies = [],
@@ -17216,6 +17392,7 @@ export function LordScreen({
   savedPhub4Movies = [],
   savedJavMovies = [],
   savedAdultEmbedMovies = [],
+  savedAdultMovies = [],
   currentUser,
   profiles: _profiles = [],
   activeTab: activeTabProp = 'collection',
@@ -17259,6 +17436,7 @@ export function LordScreen({
   }
   const [internalTabQueries, setInternalTabQueries] = useState<Record<LordTab, string>>({
     collection: '',
+    adult: '',
     phub: '',
     phub2: '',
     phub3: '',
@@ -17270,6 +17448,7 @@ export function LordScreen({
   const setTabQueries = onTabQueriesChange ?? setInternalTabQueries
   const [internalTabPages, setInternalTabPages] = useState<Record<LordTab, number>>({
     collection: 1,
+    adult: 1,
     phub: 1,
     phub2: 1,
     phub3: 1,
@@ -17338,9 +17517,17 @@ export function LordScreen({
     }
   }, [activeLordTab])
 
-  // Prefetch JAV, AdultEmbed & PHub 4 catalogs immediately on LordScreen mount
+  const [visitedAdult, setVisitedAdult] = useState(activeLordTab === 'adult')
+  useEffect(() => {
+    if (activeLordTab === 'adult') {
+      setVisitedAdult(true)
+    }
+  }, [activeLordTab])
+
+  // Prefetch JAV, Adult, AdultEmbed & PHub 4 catalogs immediately on LordScreen mount
   useEffect(() => {
     prefetchJavCatalog()
+    prefetchAdultCatalog()
     prefetchAdultEmbedCatalog()
     prefetchPhub4Catalog()
   }, [])
@@ -17416,6 +17603,7 @@ export function LordScreen({
   }
 
   const isYtPhubTab =
+    activeLordTab === 'adult' ||
     activeLordTab === 'adultembed' ||
     activeLordTab === 'phub2' ||
     activeLordTab === 'phub3' ||
@@ -17498,6 +17686,16 @@ export function LordScreen({
               <span>PHub 4</span>
             </button>
             <button
+              className={`lord-tab-btn ${activeLordTab === 'adult' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('adult')}
+              onMouseEnter={() => prefetchAdultCatalog()}
+              onFocus={() => prefetchAdultCatalog()}
+            >
+              <Shield size={15} />
+              <span>Adult</span>
+            </button>
+            <button
               className={`lord-tab-btn ${activeLordTab === 'jav' ? 'is-active' : ''}`}
               type="button"
               onClick={() => setActiveLordTab('jav')}
@@ -17520,9 +17718,11 @@ export function LordScreen({
                     ? 'PHub 3'
                     : activeLordTab === 'phub4'
                       ? 'PHub 4'
-                      : activeLordTab === 'jav'
-                      ? 'JAV'
-                      : activeLordTab === 'adultembed'
+                      : activeLordTab === 'adult'
+                        ? 'Adult'
+                        : activeLordTab === 'jav'
+                        ? 'JAV'
+                        : activeLordTab === 'adultembed'
                         ? 'PHub 1'
                         : 'Hentai'
               if (
@@ -17536,7 +17736,9 @@ export function LordScreen({
             title="Permanently clear Continue Watching history for this section"
             aria-label="Permanently clear Continue Watching history for this section"
             disabled={
-              activeLordTab === 'jav'
+              activeLordTab === 'adult'
+                ? continueAdultMovies.length === 0
+                : activeLordTab === 'jav'
                 ? continueJavMovies.length === 0
                 : activeLordTab === 'adultembed'
                   ? continueAdultEmbedMovies.length === 0
@@ -17583,7 +17785,9 @@ export function LordScreen({
                       ? 'Search PHub 3 (Eporner)…'
                       : activeLordTab === 'phub4'
                         ? 'Search PHub 4 (4K Library)…'
-                        : activeLordTab === 'jav'
+                        : activeLordTab === 'adult'
+                          ? 'Search Adult videos, performers, studios…'
+                          : activeLordTab === 'jav'
                         ? 'Search JAV codes, titles…'
                         : activeLordTab === 'adultembed'
                           ? 'Search PHub 1 videos…'
@@ -17665,6 +17869,26 @@ export function LordScreen({
             onMarkWatched={onMarkWatched}
             onRemoveContinue={onRemoveContinue}
             onRemoveWatchlist={onRemoveWatchlist}
+          />
+        )}
+      </div>
+
+      {/* Keep Adult tab alive once visited so tab switching is instant with 0ms delay */}
+      <div style={{ display: activeLordTab === 'adult' ? 'block' : 'none' }}>
+        {(visitedAdult || activeLordTab === 'adult') && (
+          <LordAdultSection
+            searchQuery={tabQueries.adult}
+            page={tabPages.adult || 1}
+            onPageChange={(p) => handleTabPageChange('adult', p)}
+            savedScroll={savedScroll}
+            continueMovies={continueAdultMovies}
+            savedMovies={savedAdultMovies}
+            phubSeed={phubSeed}
+            onPlay={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            onToggleSave={onToggleSave}
           />
         )}
       </div>
@@ -17876,6 +18100,14 @@ export function LordScreen({
           >
             <Sparkles size={16} />
             <span>PHub 4</span>
+          </button>
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'adult' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('adult')}
+          >
+            <Shield size={16} />
+            <span>Adult</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'jav' ? ' is-active' : ''}`}
@@ -20815,6 +21047,403 @@ function LordPhub4Section({
         <div className="yt-home-skeleton-grid" aria-label="Loading PHub 4 catalog">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={`phub4-skel-${i}`} className="yt-home-skeleton-card">
+              <div className="yt-home-skeleton-thumb" />
+              <div className="yt-home-skeleton-meta">
+                <div className="yt-home-skeleton-avatar" />
+                <div className="yt-home-skeleton-lines">
+                  <div className="yt-home-skeleton-line" style={{ width: '90%' }} />
+                  <div className="yt-home-skeleton-line" style={{ width: '58%' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error && ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <AlertCircle size={40} />
+          <p>{error}</p>
+        </div>
+      ) : ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <Search size={40} />
+          <p>No videos found matching your current filters.</p>
+        </div>
+      ) : (
+        <>
+          <YtPhubVideoGrid
+            items={ytCardItems}
+            savedIds={savedIds}
+            onPlay={onPlay}
+            onToggleSave={onToggleSave}
+          />
+
+          {totalPages > 1 && (
+            <div className="yt-home-pagination">
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handlePrevPage}
+                disabled={page <= 1}
+              >
+                <ChevronLeft size={18} />
+                <span>Prev</span>
+              </button>
+
+              <span className="yt-page-info">
+                Page <strong>{page}</strong> of <strong>{totalPages.toLocaleString()}</strong>
+              </span>
+
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handleNextPage}
+                disabled={page >= totalPages}
+              >
+                <span>Next</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function LordAdultSection({
+  searchQuery = '',
+  page: pageProp = 1,
+  onPageChange,
+  savedScroll,
+  continueMovies = [],
+  savedMovies = [],
+  phubSeed = 0,
+  onPlay,
+  onMarkWatched,
+  onRemoveContinue,
+  onRemoveWatchlist,
+  onToggleSave,
+}: {
+  searchQuery?: string
+  page?: number
+  onPageChange?: (page: number) => void
+  savedScroll?: number
+  continueMovies?: Movie[]
+  savedMovies?: Movie[]
+  phubSeed?: number
+  onPlay: (movie: Movie) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveContinue?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+}) {
+  const [selectedCategory, setSelectedCategory] = useState('')
+  const [orientation, setOrientation] = useState<'all' | 'straight' | 'gay' | 'trans' | 'bi'>('all')
+  const [contentType, setContentType] = useState<'' | 'scene' | 'amateur'>('')
+  const [sort, setSort] = useState<'popular' | 'newest' | 'trending' | 'longest' | 'views'>('popular')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [categoryPills, setCategoryPills] = useState<AdultCategoryPill[]>(DEFAULT_ADULT_CATEGORIES)
+  const [internalPage, setInternalPage] = useState(pageProp)
+  const page = pageProp ?? internalPage
+  const setPage = (updater: number | ((prev: number) => number)) => {
+    const nextPage = typeof updater === 'function' ? updater(page) : updater
+    setInternalPage(nextPage)
+    onPageChange?.(nextPage)
+  }
+
+  const prevFiltersRef = useRef({ selectedCategory, orientation, contentType, sort, searchQuery })
+  useEffect(() => {
+    const prev = prevFiltersRef.current
+    if (
+      prev.selectedCategory !== selectedCategory ||
+      prev.orientation !== orientation ||
+      prev.contentType !== contentType ||
+      prev.sort !== sort ||
+      prev.searchQuery !== searchQuery
+    ) {
+      prevFiltersRef.current = { selectedCategory, orientation, contentType, sort, searchQuery }
+      setPage(1)
+    }
+  }, [selectedCategory, orientation, contentType, sort, searchQuery])
+
+  useEffect(() => {
+    let active = true
+    void fetchAdultCategories().then((items) => {
+      if (active && items.length > 0) {
+        setCategoryPills(items)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const initialData = useMemo(
+    () =>
+      getCachedAdultCatalog({
+        query: searchQuery,
+        categories: selectedCategory,
+        orientation,
+        contentType,
+        sort,
+        page,
+      }),
+    [searchQuery, selectedCategory, orientation, contentType, sort, page],
+  )
+
+  const [videos, setVideos] = useState<AdultBrowseVideo[]>(
+    () => initialData?.results || INITIAL_ADULT_VIDEOS,
+  )
+  const [loading, setLoading] = useState(!initialData && videos.length === 0)
+  const [error, setError] = useState('')
+  const [totalPages, setTotalPages] = useState(initialData?.pages || 1000)
+
+  useEffect(() => {
+    let active = true
+    const cached = getCachedAdultCatalog({
+      query: searchQuery,
+      categories: selectedCategory,
+      orientation,
+      contentType,
+      sort,
+      page,
+    })
+
+    if (cached && cached.results.length > 0) {
+      setVideos(cached.results)
+      setTotalPages(cached.pages)
+      setLoading(false)
+      setError('')
+    } else if (videos.length === 0) {
+      setLoading(true)
+    }
+
+    const controller = new AbortController()
+    async function loadVideos() {
+      try {
+        const res = await fetchAdultCatalog({
+          query: searchQuery,
+          categories: selectedCategory,
+          orientation,
+          contentType,
+          sort,
+          page,
+          perPage: 24,
+          signal: controller.signal,
+        })
+        if (active) {
+          setVideos(res.results)
+          setTotalPages(res.pages)
+          setError('')
+        }
+      } catch {
+        if (active && videos.length === 0) {
+          setError('Failed to load Adult catalog. Please try again.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void loadVideos()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [page, selectedCategory, orientation, contentType, sort, searchQuery])
+
+  const rotatedVideos = useMemo(() => {
+    if (searchQuery.trim() || page > 1) return videos
+    return rotateByDailySeed(videos, ((getDailySeed() + phubSeed) % 13) + 5)
+  }, [videos, searchQuery, page, phubSeed])
+
+  useEffect(() => {
+    if (savedScroll && savedScroll > 0 && !loading && videos.length > 0) {
+      const apply = () => {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' })
+        }
+        const shell = document.querySelector('.app-shell') as HTMLElement
+        if (shell) shell.scrollTop = savedScroll
+      }
+      apply()
+      const t = setTimeout(apply, 60)
+      return () => clearTimeout(t)
+    }
+  }, [savedScroll, loading, videos.length])
+
+  const handlePrevPage = () => {
+    if (page > 1) {
+      setPage((prev) => prev - 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handleNextPage = () => {
+    if (page < totalPages) {
+      setPage((prev) => prev + 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const savedIds = useMemo(() => new Set(savedMovies.map((m) => m.id)), [savedMovies])
+  const continueProgressMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const m of continueMovies) {
+      if (m.id && typeof m.progress === 'number' && m.progress > 0) {
+        map.set(m.id, m.progress)
+      }
+    }
+    return map
+  }, [continueMovies])
+
+  const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
+    return rotatedVideos.map((video) => {
+      const movie = adultVideoToMovie(video)
+      const nonHentaiCat = video.categories?.find((c) => c.name.toLowerCase() !== 'hentai')?.name || ''
+      const channelName =
+        video.studio?.name ||
+        video.performers?.[0]?.name ||
+        nonHentaiCat ||
+        'Adult'
+      const relTime = formatYtRelativeTime(video.published_at || video.last_updated)
+      const fallbackTag =
+        (nonHentaiCat && nonHentaiCat !== channelName ? nonHentaiCat : '') ||
+        (video.content_type === 'amateur' ? 'Amateur' : 'HD')
+
+      return {
+        key: `adult-${video.id}`,
+        movie,
+        title: video.title,
+        thumbnail: video.thumbnail || video.poster || video.tpdb_background_url || '',
+        fallbackThumbnail:
+          'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80',
+        duration: movie.runtime,
+        channelName,
+        verified: true,
+        views: video.stats?.views ?? video.view_count,
+        metaDetail: relTime || fallbackTag,
+        progress: continueProgressMap.get(movie.id),
+      }
+    })
+  }, [rotatedVideos, continueProgressMap])
+
+  const heroVideo = rotatedVideos.length > 0 ? rotatedVideos[0] : null
+  const heroMovie = heroVideo ? adultVideoToMovie(heroVideo) : null
+
+  return (
+    <div className="yt-phub-container">
+      {!searchQuery.trim() && heroMovie && (
+        <LordPhubHero
+          movie={heroMovie}
+          badgeIcon={<Shield size={14} />}
+          badgeText={heroVideo?.studio?.name || 'Adult HD'}
+          metaText={`${heroMovie.cast.slice(0, 3).join(', ')} · ${heroMovie.runtime || 'Full Scene'} · ${heroVideo?.content_type === 'amateur' ? 'Amateur' : 'Studio Scene'}`}
+          fallbackThumb={heroVideo?.thumbnail || heroVideo?.tpdb_background_url || undefined}
+          onPlay={() => onPlay(heroMovie)}
+        />
+      )}
+
+      {!searchQuery.trim() && savedMovies && savedMovies.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <LordRailRow
+            key="adult-section-my-list"
+            rail={{
+              title: 'My List',
+              items: savedMovies,
+            }}
+            onOpenDetail={onPlay}
+          />
+        </div>
+      )}
+
+      {!searchQuery.trim() && continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
+        <div style={{ marginBottom: 24 }}>
+          <ContinueWatchingRail
+            title="Continue Watching Adult"
+            movies={continueMovies}
+            onOpenDetail={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            isAdultSection={true}
+          />
+        </div>
+      )}
+
+      <YtCategoryChipsBar
+        chips={categoryPills.map((cat) => ({
+          id: cat.slug,
+          label: cat.name,
+          active: selectedCategory === cat.slug,
+        }))}
+        onSelect={(slug) => setSelectedCategory(slug)}
+        ariaLabel="Adult categories"
+        filterOpen={filtersOpen}
+        hasActiveSubFilter={orientation !== 'all' || contentType !== '' || sort !== 'popular'}
+        onToggleFilters={() => setFiltersOpen((prev) => !prev)}
+      >
+        <div className="yt-filter-group" aria-label="Audience filter">
+          <span className="yt-filter-label">Audience:</span>
+          {(['all', 'straight', 'gay', 'trans', 'bi'] as const).map((ori) => (
+            <button
+              key={ori}
+              type="button"
+              className={`yt-chip yt-chip-sm${orientation === ori ? ' is-active' : ''}`}
+              onClick={() => setOrientation(ori)}
+            >
+              {ori === 'all' ? 'All' : ori.charAt(0).toUpperCase() + ori.slice(1)}
+            </button>
+          ))}
+        </div>
+
+        <div className="yt-filter-group" aria-label="Content type filter">
+          <span className="yt-filter-label">Type:</span>
+          {(
+            [
+              ['', 'All'],
+              ['scene', 'Scenes'],
+              ['amateur', 'Amateur'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val || 'adult-all-type'}
+              type="button"
+              className={`yt-chip yt-chip-sm${contentType === val ? ' is-active' : ''}`}
+              onClick={() => setContentType(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="yt-filter-group" aria-label="Sort order">
+          <span className="yt-filter-label">Sort:</span>
+          {(
+            [
+              ['popular', 'Popular'],
+              ['views', 'Most Viewed'],
+              ['newest', 'Newest'],
+              ['trending', 'Trending'],
+              ['longest', 'Longest'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className={`yt-chip yt-chip-sm${sort === val ? ' is-active' : ''}`}
+              onClick={() => setSort(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </YtCategoryChipsBar>
+
+      {loading && ytCardItems.length === 0 ? (
+        <div className="yt-home-skeleton-grid" aria-label="Loading Adult catalog">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={`adult-skel-${i}`} className="yt-home-skeleton-card">
               <div className="yt-home-skeleton-thumb" />
               <div className="yt-home-skeleton-meta">
                 <div className="yt-home-skeleton-avatar" />
