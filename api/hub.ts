@@ -97,7 +97,10 @@ import {
   proxyAdultEmbedRequest,
   resolveAdultEmbedApiKey,
 } from './_lib/adultembed-core.js'
-import { proxyPhub4Request } from './_lib/phub4-core.js'
+import {
+  handlePhub4Webhook,
+  proxyPhub4Request,
+} from './_lib/phub4-core.js'
 
 const inMemoryProfilesMap = new Map<string, StoredProfile[]>()
 let globalLordPin = '1408'
@@ -694,12 +697,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
     }
     try {
+      const inmRaw = req.headers?.['if-none-match']
+      const ifNoneMatch = Array.isArray(inmRaw) ? inmRaw[0] : inmRaw
       const result = await proxyPhub4Request({
         searchParams: queryParams,
         env,
+        ifNoneMatch: typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined,
         timeoutMs: 4800,
       })
       res.setHeader('Cache-Control', result.cacheControl)
+      if (result.headers) {
+        for (const [hKey, hVal] of Object.entries(result.headers)) {
+          if (hVal) res.setHeader(hKey, hVal)
+        }
+      }
+      if (result.status === 304) {
+        res.status(304).end()
+        return
+      }
       res.status(result.status).json(result.data)
     } catch (error) {
       res.status(502).json({
@@ -707,6 +722,33 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         error: error instanceof Error ? error.message : 'Could not reach PHub 4 API.',
       })
     }
+    return
+  }
+
+  // ---- phub4-webhook (Signed incremental video sync webhook from pornapi.sbs) ----
+  if (kind === 'phub4-webhook') {
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'Method not allowed.' })
+      return
+    }
+    let rawBody: string | Buffer = ''
+    if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
+      rawBody = req.body
+    } else if (req.body && typeof req.body === 'object') {
+      rawBody = JSON.stringify(req.body)
+    }
+    const sigRaw = req.headers?.['x-vl-signature']
+    const evtRaw = req.headers?.['x-vl-event']
+    const delRaw = req.headers?.['x-vl-delivery']
+    const result = await handlePhub4Webhook({
+      rawBody,
+      signatureHeader: Array.isArray(sigRaw) ? sigRaw[0] : sigRaw,
+      eventHeader: Array.isArray(evtRaw) ? evtRaw[0] : evtRaw,
+      deliveryHeader: Array.isArray(delRaw) ? delRaw[0] : delRaw,
+      env,
+    })
+    res.setHeader('Cache-Control', 'no-store')
+    res.status(result.status).json(result.data)
     return
   }
 

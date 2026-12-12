@@ -10082,6 +10082,7 @@ function WatchScreen({
   const [phub4Resolved, setPhub4Resolved] = useState<Phub4ResolvedPlayerResult | null>(null)
   const [phub4SelectedQuality, setPhub4SelectedQuality] = useState<string>('')
   const [phub4Resolving, setPhub4Resolving] = useState<boolean>(false)
+  const [phub4PreferEmbed, setPhub4PreferEmbed] = useState<boolean>(false)
   const [phub4Related, setPhub4Related] = useState<Movie[]>([])
 
   useEffect(() => {
@@ -10089,6 +10090,7 @@ function WatchScreen({
     setResolvedAdultEmbedUrl(undefined)
     setPhub4Resolved(null)
     setPhub4SelectedQuality('')
+    setPhub4PreferEmbed(false)
     setPhub4Resolving(isPhub4Video)
   }, [movie.id, isPhub4Video])
 
@@ -10525,11 +10527,14 @@ function WatchScreen({
 
   const selectedPhub4StreamUrl = useMemo(() => {
     if (!isPhub4Video || !phub4Resolved) return undefined
+    if (phub4PreferEmbed) {
+      return phub4Resolved.embedUrl || movie.embedUrl
+    }
     const matched = phub4SelectedQuality
       ? phub4Resolved.streams.find((s) => s.quality === phub4SelectedQuality)
       : undefined
     return matched?.url || phub4Resolved.defaultUrl || phub4Resolved.embedUrl || movie.embedUrl
-  }, [isPhub4Video, phub4Resolved, phub4SelectedQuality, movie.embedUrl])
+  }, [isPhub4Video, phub4Resolved, phub4SelectedQuality, phub4PreferEmbed, movie.embedUrl])
 
   const streamMovie: Movie = useMemo(
     () => ({
@@ -11671,7 +11676,11 @@ function WatchScreen({
               durationRef.current = Math.floor(duration)
             }
           }}
-          onError={() => { }}
+          onError={() => {
+            if (isPhub4Video && !phub4PreferEmbed) {
+              setPhub4PreferEmbed(true)
+            }
+          }}
         />
       ) : streamUrl && !opensExternally ? (
         <iframe

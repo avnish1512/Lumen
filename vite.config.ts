@@ -40,7 +40,10 @@ import {
   proxyAdultEmbedRequest,
   resolveAdultEmbedApiKey,
 } from './api/_lib/adultembed-core'
-import { proxyPhub4Request } from './api/_lib/phub4-core'
+import {
+  handlePhub4Webhook,
+  proxyPhub4Request,
+} from './api/_lib/phub4-core'
 import {
   analyzeSmartVideoUrl,
   openSmartMp4Stream,
@@ -2185,6 +2188,36 @@ function phub4DevProxy(env: Record<string, string | undefined>): Plugin {
   return {
     name: 'phub4-dev-proxy',
     configureServer(server) {
+      server.middlewares.use('/api/phub4-webhook', async (req: IncomingMessage, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method not allowed.' })
+          return
+        }
+        try {
+          const chunks: Buffer[] = []
+          for await (const chunk of req) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          }
+          const rawBody = Buffer.concat(chunks)
+          const sigRaw = req.headers['x-vl-signature']
+          const evtRaw = req.headers['x-vl-event']
+          const delRaw = req.headers['x-vl-delivery']
+          const result = await handlePhub4Webhook({
+            rawBody,
+            signatureHeader: Array.isArray(sigRaw) ? sigRaw[0] : sigRaw,
+            eventHeader: Array.isArray(evtRaw) ? evtRaw[0] : evtRaw,
+            deliveryHeader: Array.isArray(delRaw) ? delRaw[0] : delRaw,
+            env,
+          })
+          sendJson(res, result.status, result.data)
+        } catch (error) {
+          sendJson(res, 502, {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Webhook handling failed.',
+          })
+        }
+      })
+
       server.middlewares.use('/api/phub4', async (req: IncomingMessage, res) => {
         if (req.method && req.method !== 'GET') {
           sendJson(res, 405, { success: false, error: 'Method not allowed.' })
@@ -2193,11 +2226,24 @@ function phub4DevProxy(env: Record<string, string | undefined>): Plugin {
 
         const requestUrl = new URL(req.url ?? '/', 'http://localhost')
         try {
+          const inmRaw = req.headers['if-none-match']
+          const ifNoneMatch = Array.isArray(inmRaw) ? inmRaw[0] : inmRaw
           const result = await proxyPhub4Request({
             searchParams: requestUrl.searchParams,
             env,
+            ifNoneMatch: typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined,
             timeoutMs: 4800,
           })
+          if (result.headers) {
+            for (const [hKey, hVal] of Object.entries(result.headers)) {
+              if (hVal) res.setHeader(hKey, hVal)
+            }
+          }
+          if (result.status === 304) {
+            res.statusCode = 304
+            res.end()
+            return
+          }
           sendJson(res, result.status, result.data)
         } catch (error) {
           const message =

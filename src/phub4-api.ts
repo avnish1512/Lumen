@@ -243,12 +243,59 @@ export const INITIAL_PHUB4_VIDEOS: Phub4Video[] = [
 ]
 
 const STORAGE_PREFIX = 'lumen.phub4.cache.v1.'
+const SYNC_LAST_AT_KEY = 'lumen.phub4.lastSync'
+const SYNC_ETAG_KEY = 'lumen.phub4.lastEtag'
+const SYNC_ITEMS_KEY = 'lumen.phub4.syncedItems.v1'
 const MEMORY_TTL_MS = 15 * 60 * 1000
 const STORAGE_TTL_MS = 2 * 60 * 60 * 1000
 
-const memoryCache = new Map<string, { result: Phub4CatalogResult; timestamp: number }>()
+const memoryCache = new Map<string, { result: Phub4CatalogResult; etag?: string; timestamp: number }>()
 const inFlightRequests = new Map<string, Promise<Phub4CatalogResult>>()
 let cachedCategories: { items: Phub4CategoryPill[]; timestamp: number } | null = null
+
+export function getPhub4AppId(): string {
+  try {
+    const metaEnv =
+      typeof import.meta !== 'undefined' && (import.meta as any).env
+        ? ((import.meta as any).env as Record<string, string | undefined>)
+        : undefined
+    const procEnv =
+      typeof process !== 'undefined' && process?.env
+        ? (process.env as Record<string, string | undefined>)
+        : undefined
+    return (
+      metaEnv?.VITE_PHUB4_APP_ID ||
+      metaEnv?.PHUB4_APP_ID ||
+      procEnv?.VITE_PHUB4_APP_ID ||
+      procEnv?.PHUB4_APP_ID ||
+      ''
+    ).trim()
+  } catch {
+    return ''
+  }
+}
+
+export function buildPhub4EmbedUrl(
+  videoId: number | string,
+  existingEmbedUrl?: string,
+  appId = getPhub4AppId(),
+): string {
+  const cleanId = String(videoId).replace(/^phub4-/, '').trim()
+  const rawBase =
+    (existingEmbedUrl || '').trim() ||
+    `https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanId)}`
+  if (!appId) return rawBase
+  try {
+    const u = new URL(rawBase)
+    if (!u.searchParams.has('app')) {
+      u.searchParams.set('app', appId)
+    }
+    return u.toString()
+  } catch {
+    const sep = rawBase.includes('?') ? '&' : '?'
+    return rawBase.includes('app=') ? rawBase : `${rawBase}${sep}app=${encodeURIComponent(appId)}`
+  }
+}
 
 export interface Phub4Query {
   query?: string
@@ -324,7 +371,7 @@ export function phub4ToMovie(video: Phub4Video): Movie {
   const actors = (video.actors || []).map((a) => a.name).filter(Boolean)
   const channelName = video.channel?.name || video.network?.name || 'PHub 4'
   const releaseYear = video.release_date ? video.release_date.slice(0, 4) : '2026'
-  const embedUrl = video.embed_url || `https://pornapi.sbs/?vl_embed=${video.id}`
+  const embedUrl = buildPhub4EmbedUrl(video.id, video.embed_url)
 
   return normalizeMovie({
     id: `phub4-${video.id}`,
@@ -423,13 +470,27 @@ export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4Ca
     }
 
     try {
+      const cachedEtag = mem?.etag
+      const headers: Record<string, string> = { Accept: 'application/json' }
+      if (cachedEtag) {
+        headers['If-None-Match'] = cachedEtag
+      }
       const response = await fetch(`/api/phub4?${params.toString()}`, {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers,
       })
+      if (response.status === 304 && mem?.result) {
+        memoryCache.set(key, {
+          result: mem.result,
+          etag: cachedEtag,
+          timestamp: Date.now(),
+        })
+        return mem.result
+      }
       if (!response.ok) {
         throw new Error(`PHub 4 HTTP ${response.status}`)
       }
+      const nextEtag = response.headers?.get?.('etag') || undefined
       const data = (await response.json()) as Partial<Phub4CatalogResult>
       const items = Array.isArray(data.items) ? data.items : []
       const result: Phub4CatalogResult = {
@@ -444,7 +505,7 @@ export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4Ca
         },
       }
       if (result.items.length > 0) {
-        memoryCache.set(key, { result, timestamp: Date.now() })
+        memoryCache.set(key, { result, etag: nextEtag, timestamp: Date.now() })
         writeStorageCache(key, result)
       }
       return result
@@ -576,6 +637,85 @@ export async function fetchPhub4Related(
       .slice(0, limit)
   } catch {
     return INITIAL_PHUB4_VIDEOS.map(phub4ToMovie).filter((m) => m.id !== movie.id)
+  }
+}
+
+export async function syncPhub4IncrementalUpdates(
+  signal?: AbortSignal,
+): Promise<{ notModified: boolean; updatedItems: Phub4Video[]; lastSync: string }> {
+  const storage = typeof window !== 'undefined' ? window.localStorage : null
+  let since = '1970-01-01T00:00:00Z'
+  let lastEtag = ''
+  try {
+    since = storage?.getItem(SYNC_LAST_AT_KEY) || since
+    lastEtag = storage?.getItem(SYNC_ETAG_KEY) || ''
+  } catch {
+    // ignore storage read errors
+  }
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (lastEtag) {
+    headers['If-None-Match'] = lastEtag
+  }
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 4500)
+  const onAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+
+  try {
+    const res = await fetch(
+      `/api/phub4?action=videos&per_page=100&orderby=updated&order=asc&updated_after=${encodeURIComponent(since)}`,
+      { signal: controller.signal, headers },
+    )
+    if (res.status === 304) {
+      return { notModified: true, updatedItems: [], lastSync: since }
+    }
+    if (!res.ok) {
+      return { notModified: false, updatedItems: [], lastSync: since }
+    }
+    const nextEtag = res.headers?.get?.('etag') || ''
+    const payload = (await res.json()) as Partial<Phub4CatalogResult>
+    const items = Array.isArray(payload.items) ? payload.items : []
+
+    if (items.length > 0) {
+      const nextSince = items[items.length - 1]?.updated_at || since
+      try {
+        const existingRaw = storage?.getItem(SYNC_ITEMS_KEY)
+        const existing: Phub4Video[] = existingRaw ? (JSON.parse(existingRaw) as Phub4Video[]) : []
+        const byId = new Map<number, Phub4Video>()
+        for (const item of existing) {
+          if (item?.id) byId.set(item.id, item)
+        }
+        for (const item of items) {
+          if (item?.id) byId.set(item.id, item)
+        }
+        const merged = Array.from(byId.values()).slice(-120)
+        storage?.setItem(SYNC_ITEMS_KEY, JSON.stringify(merged))
+        storage?.setItem(SYNC_LAST_AT_KEY, nextSince)
+        if (nextEtag) storage?.setItem(SYNC_ETAG_KEY, nextEtag)
+      } catch {
+        // ignore storage quota errors
+      }
+      return { notModified: false, updatedItems: items, lastSync: nextSince }
+    }
+
+    if (nextEtag) {
+      try {
+        storage?.setItem(SYNC_ETAG_KEY, nextEtag)
+      } catch {
+        // ignore
+      }
+    }
+    return { notModified: false, updatedItems: [], lastSync: since }
+  } catch {
+    return { notModified: false, updatedItems: [], lastSync: since }
+  } finally {
+    clearTimeout(timeoutId)
+    if (signal) signal.removeEventListener('abort', onAbort)
   }
 }
 

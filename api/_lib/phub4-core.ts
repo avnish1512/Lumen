@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
 export const PHUB4_API_BASE = 'https://pornapi.sbs/wp-json/video-library/v1'
 export const DEFAULT_PHUB4_PRIMARY_KEY = ''
 export const DEFAULT_PHUB4_SECONDARY_KEY = ''
@@ -30,6 +32,23 @@ export function resolvePhub4ApiKeys(env?: Record<string, string | undefined>): s
   ].filter((k): k is string => Boolean(k && k.trim()))
 
   return Array.from(new Set(fromEnv.map((k) => k.trim())))
+}
+
+export function resolvePhub4AppId(env?: Record<string, string | undefined>): string {
+  const source = env ?? (typeof process !== 'undefined' ? process.env : undefined)
+  return (source?.PHUB4_APP_ID || source?.VITE_PHUB4_APP_ID || '').trim()
+}
+
+export function resolvePhub4WebhookSecret(env?: Record<string, string | undefined>): string {
+  const source = env ?? (typeof process !== 'undefined' ? process.env : undefined)
+  return (source?.PHUB4_WEBHOOK_SECRET || '').trim()
+}
+
+export function buildPhub4EmbedUrl(videoId: string | number, appId?: string): string {
+  const cleanId = String(videoId).replace(/^phub4-/, '').trim()
+  const base = `https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanId)}`
+  const cleanApp = (appId || '').trim()
+  return cleanApp ? `${base}&app=${encodeURIComponent(cleanApp)}` : base
 }
 
 export function buildPhub4Target(searchParams: URLSearchParams): {
@@ -150,9 +169,10 @@ async function probeVideoUrlHealthy(url: string, timeoutMs = 2500): Promise<bool
 export async function resolvePhub4Player(
   rawId: string,
   timeoutMs = 5000,
+  appId?: string,
 ): Promise<Phub4ResolvedPlayer> {
   const cleanId = rawId.replace(/^phub4-/, '').trim()
-  const embedUrl = `https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanId)}`
+  const embedUrl = buildPhub4EmbedUrl(cleanId, appId)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
@@ -285,18 +305,245 @@ export async function resolvePhub4Player(
   }
 }
 
+const PASSTHROUGH_HEADERS = [
+  'etag',
+  'retry-after',
+  'x-ratelimit-limit',
+  'x-ratelimit-remaining',
+  'x-ratelimit-reset',
+  'x-quota-limit',
+  'x-quota-remaining',
+  'x-quota-reset',
+] as const
+
+export interface Phub4ProxyResult {
+  status: number
+  cacheControl: string
+  headers?: Record<string, string>
+  data: unknown
+}
+
+export interface Phub4WebhookPayload {
+  event?: string
+  sent_at?: string
+  latest_updated_at?: string
+  total_videos?: number
+}
+
+export interface Phub4SyncState {
+  lastSyncAt: string | null
+  latestUpdatedAt: string
+  totalVideos: number | null
+  lastEvent: string | null
+  lastDeliveryId: string | null
+  lastEtag: string | null
+  updatedItemsById: Map<number, Record<string, unknown>>
+}
+
+const phub4SyncState: Phub4SyncState = {
+  lastSyncAt: null,
+  latestUpdatedAt: '1970-01-01T00:00:00Z',
+  totalVideos: null,
+  lastEvent: null,
+  lastDeliveryId: null,
+  lastEtag: null,
+  updatedItemsById: new Map(),
+}
+
+export function getPhub4SyncSnapshot() {
+  return {
+    lastSyncAt: phub4SyncState.lastSyncAt,
+    latestUpdatedAt: phub4SyncState.latestUpdatedAt,
+    totalVideos: phub4SyncState.totalVideos,
+    lastEvent: phub4SyncState.lastEvent,
+    lastDeliveryId: phub4SyncState.lastDeliveryId,
+    lastEtag: phub4SyncState.lastEtag,
+    cachedDeltaCount: phub4SyncState.updatedItemsById.size,
+  }
+}
+
+export function verifyPhub4WebhookSignature(
+  rawBody: string | Buffer,
+  signatureHeader: string | undefined,
+  secret: string,
+): boolean {
+  const cleanSecret = secret.trim()
+  const provided = (signatureHeader || '').trim()
+  if (!cleanSecret || !provided.startsWith('sha256=')) {
+    return false
+  }
+  const expected =
+    'sha256=' + createHmac('sha256', cleanSecret).update(rawBody).digest('hex')
+  const a = Buffer.from(expected, 'utf8')
+  const b = Buffer.from(provided, 'utf8')
+  if (a.length !== b.length) {
+    return false
+  }
+  return timingSafeEqual(a, b)
+}
+
+export async function syncPhub4Incremental(options: {
+  since?: string
+  ifNoneMatch?: string
+  env?: Record<string, string | undefined>
+  timeoutMs?: number
+} = {}): Promise<Phub4ProxyResult> {
+  const since = (options.since || phub4SyncState.latestUpdatedAt || '1970-01-01T00:00:00Z').trim()
+  const params = new URLSearchParams({
+    action: 'videos',
+    per_page: '100',
+    orderby: 'updated',
+    order: 'asc',
+    updated_after: since,
+  })
+  const res = await proxyPhub4Request({
+    searchParams: params,
+    env: options.env,
+    ifNoneMatch: options.ifNoneMatch ?? phub4SyncState.lastEtag ?? undefined,
+    timeoutMs: options.timeoutMs ?? 4500,
+  })
+
+  if (res.headers?.etag) {
+    phub4SyncState.lastEtag = res.headers.etag
+  }
+  phub4SyncState.lastSyncAt = new Date().toISOString()
+
+  if (res.status === 200 && res.data && typeof res.data === 'object') {
+    const payload = res.data as { items?: Array<Record<string, unknown>> }
+    const items = Array.isArray(payload.items) ? payload.items : []
+    for (const item of items) {
+      const idNum = Number(item?.id)
+      if (Number.isFinite(idNum) && idNum > 0) {
+        phub4SyncState.updatedItemsById.set(idNum, item)
+      }
+    }
+    const lastItem = items[items.length - 1]
+    if (lastItem && typeof lastItem.updated_at === 'string' && lastItem.updated_at) {
+      phub4SyncState.latestUpdatedAt = lastItem.updated_at
+    }
+    if (phub4SyncState.updatedItemsById.size > 500) {
+      const trimCount = phub4SyncState.updatedItemsById.size - 500
+      let removed = 0
+      for (const k of phub4SyncState.updatedItemsById.keys()) {
+        phub4SyncState.updatedItemsById.delete(k)
+        if (++removed >= trimCount) break
+      }
+    }
+    return {
+      ...res,
+      data: {
+        ok: true,
+        notModified: false,
+        since,
+        latest_updated_at: phub4SyncState.latestUpdatedAt,
+        etag: phub4SyncState.lastEtag,
+        items,
+      },
+    }
+  }
+
+  if (res.status === 304) {
+    return {
+      status: 304,
+      cacheControl: res.cacheControl,
+      headers: res.headers,
+      data: null,
+    }
+  }
+
+  return res
+}
+
+export async function handlePhub4Webhook(options: {
+  rawBody: string | Buffer
+  signatureHeader?: string
+  eventHeader?: string
+  deliveryHeader?: string
+  env?: Record<string, string | undefined>
+}): Promise<{ status: number; data: unknown }> {
+  const secret = resolvePhub4WebhookSecret(options.env)
+  if (!secret) {
+    return {
+      status: 503,
+      data: { ok: false, error: 'PHUB4_WEBHOOK_SECRET is not configured on the server.' },
+    }
+  }
+  if (!verifyPhub4WebhookSignature(options.rawBody, options.signatureHeader, secret)) {
+    return { status: 401, data: { ok: false, error: 'Invalid webhook signature.' } }
+  }
+
+  let parsed: Phub4WebhookPayload = {}
+  try {
+    const rawStr = typeof options.rawBody === 'string'
+      ? options.rawBody
+      : options.rawBody.toString('utf8')
+    parsed = rawStr ? (JSON.parse(rawStr) as Phub4WebhookPayload) : {}
+  } catch {
+    return { status: 400, data: { ok: false, error: 'Malformed webhook JSON.' } }
+  }
+
+  phub4SyncState.lastEvent = options.eventHeader || parsed.event || 'videos.updated'
+  phub4SyncState.lastDeliveryId = options.deliveryHeader || null
+  if (typeof parsed.total_videos === 'number') {
+    phub4SyncState.totalVideos = parsed.total_videos
+  }
+  if (typeof parsed.latest_updated_at === 'string' && parsed.latest_updated_at) {
+    // Keep cursor just before latest_updated_at if never synced so delta fetch pulls it.
+    if (!phub4SyncState.lastSyncAt) {
+      phub4SyncState.latestUpdatedAt = parsed.latest_updated_at
+    }
+  }
+
+  // Kick off incremental delta sync in the background so webhook replies well within 5s.
+  void syncPhub4Incremental({ env: options.env, timeoutMs: 4000 }).catch(() => {})
+
+  return {
+    status: 200,
+    data: {
+      ok: true,
+      received: true,
+      event: phub4SyncState.lastEvent,
+      deliveryId: phub4SyncState.lastDeliveryId,
+      sync: getPhub4SyncSnapshot(),
+    },
+  }
+}
+
 export async function proxyPhub4Request(options: {
   searchParams: URLSearchParams
   env?: Record<string, string | undefined>
+  ifNoneMatch?: string
   timeoutMs?: number
-}): Promise<{ status: number; cacheControl: string; data: unknown }> {
+}): Promise<Phub4ProxyResult> {
   const action = (options.searchParams.get('action') || 'videos').trim().toLowerCase()
+  if (action === 'sync-state') {
+    return {
+      status: 200,
+      cacheControl: 'no-store',
+      data: {
+        ok: true,
+        ...getPhub4SyncSnapshot(),
+        recentUpdatedItems: Array.from(phub4SyncState.updatedItemsById.values()).slice(-24),
+      },
+    }
+  }
+
+  if (action === 'sync') {
+    return syncPhub4Incremental({
+      since: options.searchParams.get('since') || options.searchParams.get('updated_after') || undefined,
+      ifNoneMatch: options.ifNoneMatch,
+      env: options.env,
+      timeoutMs: options.timeoutMs ?? 4500,
+    })
+  }
+
   if (action === 'resolve-player') {
     const id = (options.searchParams.get('id') || '').trim()
     if (!id) {
       return { status: 400, cacheControl: 'no-store', data: { ok: false, error: 'Missing id.' } }
     }
-    const resolved = await resolvePhub4Player(id, options.timeoutMs ?? 5000)
+    const appId = resolvePhub4AppId(options.env)
+    const resolved = await resolvePhub4Player(id, options.timeoutMs ?? 5000, appId)
     return {
       status: 200,
       cacheControl: 's-maxage=300, stale-while-revalidate=600',
@@ -315,27 +562,54 @@ export async function proxyPhub4Request(options: {
   }
 
   let lastStatus = 502
+  let lastHeaders: Record<string, string> = {}
   let lastData: unknown = { error: 'PHub 4 upstream error.' }
 
   for (const apiKey of keys) {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? 4500)
     try {
+      const reqHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      }
+      if (options.ifNoneMatch) {
+        reqHeaders['If-None-Match'] = options.ifNoneMatch
+      }
       const upstream = await fetch(url, {
         signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        },
+        headers: reqHeaders,
       })
+
+      const outHeaders: Record<string, string> = {}
+      for (const hName of PASSTHROUGH_HEADERS) {
+        const val = upstream.headers?.get?.(hName)
+        if (val) outHeaders[hName] = val
+      }
+
+      if (upstream.status === 304) {
+        return {
+          status: 304,
+          cacheControl,
+          headers: outHeaders,
+          data: null,
+        }
+      }
+
       const data = (await upstream.json().catch(() => ({}))) as unknown
       if (upstream.ok) {
-        return { status: upstream.status, cacheControl, data }
+        return { status: upstream.status, cacheControl, headers: outHeaders, data }
       }
       lastStatus = upstream.status
+      lastHeaders = outHeaders
       lastData = data
-      if (upstream.status !== 401 && upstream.status !== 403 && upstream.status !== 429) {
+      if (
+        upstream.status !== 401 &&
+        upstream.status !== 402 &&
+        upstream.status !== 403 &&
+        upstream.status !== 429
+      ) {
         break
       }
     } finally {
@@ -343,5 +617,5 @@ export async function proxyPhub4Request(options: {
     }
   }
 
-  return { status: lastStatus, cacheControl: 'no-store', data: lastData }
+  return { status: lastStatus, cacheControl: 'no-store', headers: lastHeaders, data: lastData }
 }

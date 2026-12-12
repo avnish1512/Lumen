@@ -1173,11 +1173,22 @@ export function buildStreamUrl(
       provider === 'phub4' ||
       movie.embedUrl?.includes('pornapi.sbs/?vl_embed='))
   ) {
+    const appId =
+      (typeof import.meta !== 'undefined' &&
+        ((import.meta as any).env?.VITE_PHUB4_APP_ID || (import.meta as any).env?.PHUB4_APP_ID)) ||
+      (typeof process !== 'undefined' &&
+        (process.env?.VITE_PHUB4_APP_ID || process.env?.PHUB4_APP_ID)) ||
+      ''
+    const withApp = (rawUrl: string) => {
+      const cleanApp = String(appId || '').trim()
+      if (!cleanApp || rawUrl.includes('app=')) return rawUrl
+      return `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}app=${encodeURIComponent(cleanApp)}`
+    }
     if (movie.embedUrl) {
-      return movie.embedUrl
+      return withApp(movie.embedUrl)
     }
     const cleanSlug = (movie.hentaiSlug || movie.id).replace(/^phub4-/, '')
-    return `https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanSlug)}`
+    return withApp(`https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanSlug)}`)
   }
 
   // 1b. Explicit AdultEmbed / PHub 1 API videos (`ae-*`) must take precedence before legacy `phub1-*`

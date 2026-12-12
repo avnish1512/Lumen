@@ -1,11 +1,17 @@
+import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_PHUB4_PRIMARY_KEY,
   DEFAULT_PHUB4_SECONDARY_KEY,
+  buildPhub4EmbedUrl,
   buildPhub4Target,
+  getPhub4SyncSnapshot,
+  handlePhub4Webhook,
   proxyPhub4Request,
   resolvePhub4ApiKeys,
   resolvePhub4Player,
+  syncPhub4Incremental,
+  verifyPhub4WebhookSignature,
 } from '../api/_lib/phub4-core'
 import { INITIAL_PHUB4_VIDEOS, phub4ToMovie } from './phub4-api'
 import { isHentaiMovie, isLordAdultMovie, isPhub4Movie, isPhubMovie, sanitizeMovieEmbed } from './App'
@@ -151,5 +157,97 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     expect(pollutedMainstream.embedUrl).toBeUndefined()
     expect(isPhub4Movie(pollutedMainstream)).toBe(false)
     expect(isLordAdultMovie(pollutedMainstream)).toBe(false)
+  })
+
+  it('supports app attribution parameter in embed URLs, If-None-Match 304 ETag sync, and webhook HMAC verification', async () => {
+    expect(buildPhub4EmbedUrl('phub4-135569')).toBe('https://pornapi.sbs/?vl_embed=135569')
+    expect(buildPhub4EmbedUrl('phub4-135569', 'lumen_app_99')).toBe(
+      'https://pornapi.sbs/?vl_embed=135569&app=lumen_app_99',
+    )
+
+    // ETag + If-None-Match -> 304 Not Modified & X-RateLimit forwarding
+    const etagFetch = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 304,
+      headers: new Headers({
+        etag: '"vl-etag-1"',
+        'x-ratelimit-remaining': '59',
+      }),
+    })
+    vi.stubGlobal('fetch', etagFetch)
+
+    const notModifiedRes = await proxyPhub4Request({
+      searchParams: new URLSearchParams('action=videos&orderby=updated&order=asc'),
+      ifNoneMatch: '"vl-etag-1"',
+      env: { PHUB4_API_KEY: 'vlk_test_key' },
+    })
+    expect(notModifiedRes.status).toBe(304)
+    expect(notModifiedRes.headers?.etag).toBe('"vl-etag-1"')
+    expect(notModifiedRes.headers?.['x-ratelimit-remaining']).toBe('59')
+    expect(etagFetch.mock.calls[0]?.[1]?.headers).toMatchObject({
+      'If-None-Match': '"vl-etag-1"',
+    })
+
+    // Incremental sync deduplicates by id and advances latest_updated_at
+    const syncFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ etag: '"vl-etag-2"' }),
+      json: async () => ({
+        items: [
+          { ...INITIAL_PHUB4_VIDEOS[0], updated_at: '2026-12-12T10:00:00Z' },
+          { ...INITIAL_PHUB4_VIDEOS[0], updated_at: '2026-12-12T10:05:00Z' },
+        ],
+      }),
+    })
+    vi.stubGlobal('fetch', syncFetch)
+    const synced = await syncPhub4Incremental({
+      since: '2026-12-12T00:00:00Z',
+      env: { PHUB4_API_KEY: 'vlk_test_key' },
+    })
+    expect(synced.status).toBe(200)
+    expect(getPhub4SyncSnapshot().latestUpdatedAt).toBe('2026-12-12T10:05:00Z')
+    expect(getPhub4SyncSnapshot().lastEtag).toBe('"vl-etag-2"')
+
+    // Webhook HMAC verification (X-VL-Signature: sha256=<hmac>)
+    const secret = 'whsec_test_secret_123'
+    const rawBody = JSON.stringify({
+      event: 'videos.updated',
+      sent_at: '2026-12-12T10:10:00Z',
+      latest_updated_at: '2026-12-12T10:09:12Z',
+      total_videos: 164400,
+    })
+    const validSig =
+      'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex')
+
+    expect(verifyPhub4WebhookSignature(rawBody, validSig, secret)).toBe(true)
+    expect(verifyPhub4WebhookSignature(rawBody, 'sha256=deadbeef', secret)).toBe(false)
+
+    const unauthWebhook = await handlePhub4Webhook({
+      rawBody,
+      signatureHeader: 'sha256=wrong',
+      env: { PHUB4_WEBHOOK_SECRET: secret },
+    })
+    expect(unauthWebhook.status).toBe(401)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ items: [] }),
+      }),
+    )
+    const okWebhook = await handlePhub4Webhook({
+      rawBody,
+      signatureHeader: validSig,
+      eventHeader: 'videos.updated',
+      deliveryHeader: 'deliv_123',
+      env: { PHUB4_WEBHOOK_SECRET: secret, PHUB4_API_KEY: 'vlk_test_key' },
+    })
+    expect(okWebhook.status).toBe(200)
+    expect(getPhub4SyncSnapshot().lastDeliveryId).toBe('deliv_123')
+    expect(getPhub4SyncSnapshot().totalVideos).toBe(164400)
   })
 })
