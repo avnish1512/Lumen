@@ -2,6 +2,8 @@ export type StoredProfile = {
   name: string
   avatarColor: string
   starredServer?: string
+  disabledServers?: string[]
+  serverNames?: Record<string, string>
 }
 
 export type SupabaseConfig = {

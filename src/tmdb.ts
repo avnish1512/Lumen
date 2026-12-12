@@ -323,15 +323,15 @@ export const streamProviderOptions: StreamProviderOption[] = [
   },
   {
     id: 'upload18',
-    name: 'Upload18',
+    name: 'Porn',
     logo: 'PH2',
-    description: 'PHub 2 · Upload18 Player',
+    description: 'Porn · Upload18 Player',
   },
   {
     id: 'eporner',
-    name: 'Eporner',
+    name: 'Indian',
     logo: 'EP',
-    description: 'PHub 3 · Eporner Player',
+    description: 'Indian · Eporner Player',
   },
   {
     id: 'adultembed',
@@ -341,9 +341,9 @@ export const streamProviderOptions: StreamProviderOption[] = [
   },
   {
     id: 'phub4',
-    name: 'PHub 4',
+    name: 'Adult',
     logo: 'PH4',
-    description: 'PHub 4 · 4K Video Library',
+    description: 'Adult · 4K Video Library',
   },
 ]
 

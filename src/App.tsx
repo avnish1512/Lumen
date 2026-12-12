@@ -6044,8 +6044,8 @@ function App() {
                     : tab === 'phub4'
                       ? isPhub4Movie(entry.movie)
                       : tab === 'collection'
-                      ? isHentaiMovie(entry.movie)
-                      : isLordAdultMovie(entry.movie)
+                        ? isHentaiMovie(entry.movie)
+                        : isLordAdultMovie(entry.movie)
 
         if (matchesTab) {
           recordMovieRemoved(entry.movie, currentUser)
@@ -9890,27 +9890,27 @@ function WatchScreen({
       ? 'phub4'
       : isJavVideo
         ? 'apijav'
-      : isPhub3Video
-        ? 'eporner'
-        : isPhub2Video
-          ? 'upload18'
-          : isPhub1Video
-            ? 'phubplay'
-            : isHentai
-              ? 'oceanplay'
-              : isAnimeMovie
-                ? movie.tmdbId
-                  ? chosenProvider
-                  : animeProviderIds.includes(chosenProvider)
+        : isPhub3Video
+          ? 'eporner'
+          : isPhub2Video
+            ? 'upload18'
+            : isPhub1Video
+              ? 'phubplay'
+              : isHentai
+                ? 'oceanplay'
+                : isAnimeMovie
+                  ? movie.tmdbId
                     ? chosenProvider
-                    : (starProvider && animeProviderIds.includes(starProvider))
+                    : animeProviderIds.includes(chosenProvider)
+                      ? chosenProvider
+                      : (starProvider && animeProviderIds.includes(starProvider))
+                        ? starProvider
+                        : enabledAnimeFallback
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'vidrift' || chosenProvider === 'filmu' || chosenProvider === 'nhdapi' || chosenProvider === 'rivestream' || chosenProvider === 'cinesrc' || chosenProvider === 'embedapi' || chosenProvider === 'vidphantom' || chosenProvider === 'mgeb' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                    ? chosenProvider
+                    : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
-                      : enabledAnimeFallback
-                : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'vidrift' || chosenProvider === 'filmu' || chosenProvider === 'nhdapi' || chosenProvider === 'rivestream' || chosenProvider === 'cinesrc' || chosenProvider === 'embedapi' || chosenProvider === 'vidphantom' || chosenProvider === 'mgeb' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
-                  ? chosenProvider
-                  : (starProvider && !animeProviderIds.includes(starProvider))
-                    ? starProvider
-                    : enabledMainstreamFallback
+                      : enabledMainstreamFallback
 
   const handleServerSelect = useCallback(
     (providerId: StreamProvider) => {
@@ -11958,12 +11958,12 @@ function WatchScreen({
                                     provider.id === 'phub4'
                                   )
                                     return false
-                                if (!isAdmin && disabledList.includes(provider.id)) {
-                                  return false
-                                }
-                                const isAnimeProvider = animeProviderIds.includes(provider.id)
-                                return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
-                              })
+                                  if (!isAdmin && disabledList.includes(provider.id)) {
+                                    return false
+                                  }
+                                  const isAnimeProvider = animeProviderIds.includes(provider.id)
+                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
+                                })
 
                   const mirrorSwitcher = isAdultEmbedVideo ? (
                     <div key="ae-mirror-switch" className="server-option-wrapper">
@@ -12074,23 +12074,23 @@ function WatchScreen({
                   const phub4QualityButtons =
                     isPhub4Video && phub4Resolved && phub4Resolved.streams.length > 1
                       ? phub4Resolved.streams.map((stream) => {
-                          const qLabel = stream.quality.toUpperCase()
-                          const isQActive =
-                            (phub4SelectedQuality || phub4Resolved.defaultQuality) === stream.quality
-                          return (
-                            <div key={`phub4-q-${stream.quality}`} className="server-option-wrapper">
-                              <button
-                                className={`server-option${isQActive ? ' active' : ''}`}
-                                type="button"
-                                title={`Play ${qLabel} direct stream`}
-                                onClick={() => setPhub4SelectedQuality(stream.quality)}
-                              >
-                                <span className="provider-logo">{qLabel}</span>
-                                <span className="provider-name">{qLabel} Stream</span>
-                              </button>
-                            </div>
-                          )
-                        })
+                        const qLabel = stream.quality.toUpperCase()
+                        const isQActive =
+                          (phub4SelectedQuality || phub4Resolved.defaultQuality) === stream.quality
+                        return (
+                          <div key={`phub4-q-${stream.quality}`} className="server-option-wrapper">
+                            <button
+                              className={`server-option${isQActive ? ' active' : ''}`}
+                              type="button"
+                              title={`Play ${qLabel} direct stream`}
+                              onClick={() => setPhub4SelectedQuality(stream.quality)}
+                            >
+                              <span className="provider-logo">{qLabel}</span>
+                              <span className="provider-name">{qLabel} Stream</span>
+                            </button>
+                          </div>
+                        )
+                      })
                       : []
                   return [
                     ...rendered,
@@ -12151,12 +12151,12 @@ function WatchScreen({
                                     provider.id === 'phub4'
                                   )
                                     return false
-                                if (!isAdmin && disabledList.includes(provider.id)) {
-                                  return false
-                                }
-                                const isAnimeProvider = animeProviderIds.includes(provider.id)
-                                return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
-                              })
+                                  if (!isAdmin && disabledList.includes(provider.id)) {
+                                    return false
+                                  }
+                                  const isAnimeProvider = animeProviderIds.includes(provider.id)
+                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
+                                })
 
                   return filteredOptions.map((provider) => {
                     const isActive = provider.id === activeProviderId
@@ -17513,12 +17513,12 @@ export function LordScreen({
               activeLordTab === 'jav'
                 ? continueJavMovies.length === 0
                 : activeLordTab === 'phub2'
-                    ? continuePhub2Movies.length === 0
-                    : activeLordTab === 'phub3'
-                      ? continuePhub3Movies.length === 0
-                      : activeLordTab === 'phub4'
-                        ? continuePhub4Movies.length === 0
-                        : continueMovies.length === 0
+                  ? continuePhub2Movies.length === 0
+                  : activeLordTab === 'phub3'
+                    ? continuePhub3Movies.length === 0
+                    : activeLordTab === 'phub4'
+                      ? continuePhub4Movies.length === 0
+                      : continueMovies.length === 0
             }
           >
             <Trash2 size={18} />

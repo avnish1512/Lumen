@@ -26,7 +26,7 @@ describe('Admin Server Disabling feature', () => {
       } else {
         window.localStorage.removeItem(adminDisabledServersKey)
       }
-    } catch {}
+    } catch { }
   }
 
   it('reads and saves disabled servers to localStorage', () => {
