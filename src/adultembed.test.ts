@@ -87,7 +87,7 @@ describe('AdultEmbed Lord tab integration', () => {
   })
 
   it('builds valid AdultEmbed v1 proxy URLs and resolves configured API key', () => {
-    expect(resolveAdultEmbedApiKey()).toBe(DEFAULT_ADULTEMBED_API_KEY)
+    expect(resolveAdultEmbedApiKey({})).toBe(DEFAULT_ADULTEMBED_API_KEY)
     expect(resolveAdultEmbedApiKey({ ADULTEMBED_API_KEY: 'custom-key' })).toBe('custom-key')
 
     const searchTarget = buildAdultEmbedTarget(

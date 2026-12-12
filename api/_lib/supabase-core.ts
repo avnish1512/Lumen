@@ -166,16 +166,55 @@ export async function saveWatchHistory(
   key: string,
   data: Record<string, unknown>,
 ): Promise<void> {
-  const url = `${config.url}/rest/v1/account_watch_history?on_conflict=key`
+  // If history dictionary is empty, remove the row completely so zero trace stays in DB.
+  if (!data || Object.keys(data).length === 0) {
+    const deleteUrl = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(key)}`
+    await fetch(deleteUrl, {
+      method: 'DELETE',
+      headers: restHeaders(config),
+    }).catch(() => {})
+    return
+  }
 
-  const response = await fetch(url, {
+  const keyParts = key.split('::')
+  const accountEmail = (keyParts[0] || '').trim().toLowerCase()
+  const profileName =
+    keyParts.length >= 3 && keyParts[1] !== 'continue_watching'
+      ? keyParts[1].trim().toLowerCase()
+      : 'default'
+
+  const url = `${config.url}/rest/v1/account_watch_history?on_conflict=key`
+  const nowIso = new Date().toISOString()
+
+  const structuredRow = {
+    key,
+    account_email: accountEmail,
+    profile_name: profileName,
+    content_id: '__composite__',
+    data,
+    updated_at: nowIso,
+  }
+
+  let response = await fetch(url, {
     method: 'POST',
     headers: {
       ...restHeaders(config),
       Prefer: 'resolution=merge-duplicates,return=minimal',
     },
-    body: JSON.stringify([{ key, data, updated_at: new Date().toISOString() }]),
+    body: JSON.stringify([structuredRow]),
   })
+
+  // Fallback for un-migrated tables that only have (key, data, updated_at)
+  if (response.status === 400) {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...restHeaders(config),
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{ key, data, updated_at: nowIso }]),
+    })
+  }
 
   if (!response.ok) {
     throw new Error(`Supabase watch-history write failed (${response.status}).`)
@@ -246,6 +285,18 @@ export async function fetchUserWatchProgress(
   for (const row of rows) {
     const data = row.data
     if (!data || typeof data !== 'object') continue
+
+    // Strict profile isolation: never allow rows belonging to another profile
+    // into the requested profile's Continue Watching rail.
+    if (normProfile) {
+      const rowKeyParts = String(row.key || '').toLowerCase().split('::')
+      const keyProfile = rowKeyParts.length >= 3 ? rowKeyParts[1] : ''
+      const dataProfile =
+        typeof data.profile_name === 'string' ? data.profile_name.trim().toLowerCase() : ''
+      if ((keyProfile && keyProfile !== normProfile) || (dataProfile && dataProfile !== normProfile)) {
+        continue
+      }
+    }
 
     // Case 1: Individual record
     if (typeof data.content_id === 'string' && typeof data.user_id === 'string') {
@@ -318,12 +369,8 @@ export async function fetchUserWatchProgress(
     }
   }
 
-  // If profile-specific query returned nothing, fall back to legacy
-  // email-only records so pre-existing data is not lost after migration.
-  if (normProfile && records.length === 0 && Object.keys(historyMap).length === 0) {
-    return fetchUserWatchProgress(config, userId)
-  }
-
+  // Never leak another profile's or legacy cross-profile history when a
+  // specific profile is queried: every profile must remain strictly isolated.
   return { records, history: historyMap }
 }
 
@@ -376,6 +423,7 @@ export async function saveUserWatchRecord(
     // Proceed to save on lookup failure
   }
 
+  const effectiveProfile = normProfile || 'default'
   const payloadRecord: WatchProgressRecord = {
     ...record,
     id: key,
@@ -385,20 +433,47 @@ export async function saveUserWatchRecord(
   }
 
   const url = `${config.url}/rest/v1/account_watch_history?on_conflict=key`
-  const response = await fetch(url, {
+  const structuredRow = {
+    key,
+    account_email: normUser,
+    profile_name: effectiveProfile,
+    content_id: record.content_id,
+    content_type: record.content_type || 'movie',
+    season_number: record.season_number ?? null,
+    episode_number: record.episode_number ?? null,
+    progress_seconds: record.progress_seconds ?? 0,
+    duration_seconds: record.duration_seconds ?? 0,
+    completed: Boolean(record.completed),
+    data: payloadRecord,
+    updated_at: payloadRecord.updated_at,
+  }
+
+  let response = await fetch(url, {
     method: 'POST',
     headers: {
       ...restHeaders(config),
       Prefer: 'resolution=merge-duplicates,return=minimal',
     },
-    body: JSON.stringify([
-      {
-        key,
-        data: payloadRecord,
-        updated_at: payloadRecord.updated_at,
-      },
-    ]),
+    body: JSON.stringify([structuredRow]),
   })
+
+  // Fallback if Supabase table still uses legacy (key, data, updated_at) columns
+  if (response.status === 400) {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...restHeaders(config),
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([
+        {
+          key,
+          data: payloadRecord,
+          updated_at: payloadRecord.updated_at,
+        },
+      ]),
+    })
+  }
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '')
@@ -447,17 +522,25 @@ export async function deleteUserWatchRecord(
 
   const idsToDelete = new Set<string>()
   const clean = (id: string | number) => String(id).trim()
-  idsToDelete.add(clean(contentId))
-  idsToDelete.add(clean(contentId).replace(/^(movie|tv)-/, ''))
+  const addVariants = (raw: string | number) => {
+    const s = clean(raw)
+    if (!s) return
+    const stripped = s.replace(/^(movie|tv)-/, '')
+    idsToDelete.add(s)
+    idsToDelete.add(stripped)
+    if (/^\d+$/.test(stripped)) {
+      idsToDelete.add(`movie-${stripped}`)
+      idsToDelete.add(`tv-${stripped}`)
+    }
+  }
+  addVariants(contentId)
   for (const extra of extraIds) {
     if (extra != null && String(extra).trim()) {
-      const s = clean(extra)
-      idsToDelete.add(s)
-      idsToDelete.add(s.replace(/^(movie|tv)-/, ''))
+      addVariants(extra)
     }
   }
 
-  // 1. Delete itemized progress rows matching user + content IDs
+  // 1. Delete itemized progress rows matching account + profile + content IDs
   for (const id of idsToDelete) {
     if (!id) continue
     try {
@@ -468,12 +551,21 @@ export async function deleteUserWatchRecord(
         method: 'DELETE',
         headers: restHeaders(config),
       })
+      if (normProfile) {
+        const structuredDeleteUrl = `${config.url}/rest/v1/account_watch_history?account_email=eq.${encodeURIComponent(
+          normUser,
+        )}&profile_name=eq.${encodeURIComponent(normProfile)}&content_id=eq.${encodeURIComponent(id)}`
+        await fetch(structuredDeleteUrl, {
+          method: 'DELETE',
+          headers: restHeaders(config),
+        }).catch(() => {})
+      }
     } catch {
       // Best-effort delete
     }
   }
 
-  // 2. Also remove from legacy composite continue_watching dictionary
+  // 2. Also remove from legacy composite continue_watching dictionary (and purge row if empty)
   try {
     const compositeKey = `${userPrefix}::continue_watching`
     const existing = await fetchWatchHistory(config, compositeKey)
@@ -493,6 +585,7 @@ export async function deleteUserWatchRecord(
         }
       }
       if (modified) {
+        // saveWatchHistory automatically hard-deletes the row if `existing` is now `{}`
         await saveWatchHistory(config, compositeKey, existing)
       }
     }

@@ -40,6 +40,7 @@ import {
   proxyAdultEmbedRequest,
   resolveAdultEmbedApiKey,
 } from './api/_lib/adultembed-core'
+import { proxyPhub4Request } from './api/_lib/phub4-core'
 import {
   analyzeSmartVideoUrl,
   openSmartMp4Stream,
@@ -2074,12 +2075,16 @@ function phubDevProxy(apiKey?: string): Plugin {
         }
 
         try {
+          if (!apiKey) {
+            sendJson(res, 503, { success: false, error: 'PHUB_API_KEY is not configured on the server.' })
+            return
+          }
           const controller = new AbortController()
           const timeoutId = setTimeout(() => controller.abort(), 2500)
           const upstreamRes = await fetch(targetUrl, {
             signal: controller.signal,
             headers: {
-              'X-API-Key': apiKey || '2ceb712d93165c1f69e2ff70948aa09705f7da4610ffb0caec764f224ef1b8f1',
+              'X-API-Key': apiKey,
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
             },
           })
@@ -2169,6 +2174,34 @@ function adultembedDevProxy(apiKey: string): Plugin {
         } catch (error) {
           const message =
             error instanceof Error ? error.message : 'Could not reach AdultEmbed API.'
+          sendJson(res, 502, { success: false, error: message })
+        }
+      })
+    },
+  }
+}
+
+function phub4DevProxy(env: Record<string, string | undefined>): Plugin {
+  return {
+    name: 'phub4-dev-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/phub4', async (req: IncomingMessage, res) => {
+        if (req.method && req.method !== 'GET') {
+          sendJson(res, 405, { success: false, error: 'Method not allowed.' })
+          return
+        }
+
+        const requestUrl = new URL(req.url ?? '/', 'http://localhost')
+        try {
+          const result = await proxyPhub4Request({
+            searchParams: requestUrl.searchParams,
+            env,
+            timeoutMs: 4800,
+          })
+          sendJson(res, result.status, result.data)
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Could not reach PHub 4 API.'
           sendJson(res, 502, { success: false, error: message })
         }
       })
@@ -2611,6 +2644,7 @@ export default defineConfig(({ mode }) => {
       streamResolverDevProxy(),
       streamProxyDevProxy(),
       smartDownloadDevProxy(),
+      phub4DevProxy(env),
       vpnCheckDevProxy(resolveIpApiKey(env)),
       vidsrcDlDevProxy(env),
       vpnControlDevProxy(env),

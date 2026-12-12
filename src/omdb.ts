@@ -782,10 +782,12 @@ export function normalizeMovie(movie: Partial<Movie> | null | undefined): Movie 
     movie.label === 'PHub 1' ||
     movie.label === 'PHub 2' ||
     movie.label === 'PHub 3' ||
+    movie.label === 'PHub 4' ||
     movie.label === 'JAV' ||
     movie.label === 'AdultEmbed' ||
     movie.type === 'AdultEmbed Video' ||
     movie.type === 'PHub 1 Video' ||
+    movie.type === 'PHub 4 Video' ||
     movie.isJav ||
     movie.isHentaiOcean ||
     movie.genres?.some((g) => typeof g === 'string' && g.toLowerCase() === 'hentai')
@@ -798,7 +800,8 @@ export function normalizeMovie(movie: Partial<Movie> | null | undefined): Movie 
       movie.embedUrl.includes('eporner.com') ||
       movie.embedUrl.includes('apijav.com') ||
       movie.embedUrl.includes('adultembed.com/player') ||
-      movie.embedUrl.includes('pornalizer.app/player')
+      movie.embedUrl.includes('pornalizer.app/player') ||
+      movie.embedUrl.includes('pornapi.sbs/?vl_embed=')
     ))
   )
   let cleanEmbedUrl = movie.embedUrl

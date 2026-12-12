@@ -1,0 +1,155 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  DEFAULT_PHUB4_PRIMARY_KEY,
+  DEFAULT_PHUB4_SECONDARY_KEY,
+  buildPhub4Target,
+  proxyPhub4Request,
+  resolvePhub4ApiKeys,
+  resolvePhub4Player,
+} from '../api/_lib/phub4-core'
+import { INITIAL_PHUB4_VIDEOS, phub4ToMovie } from './phub4-api'
+import { isHentaiMovie, isLordAdultMovie, isPhub4Movie, isPhubMovie, sanitizeMovieEmbed } from './App'
+import { normalizeMovie } from './omdb'
+import { buildStreamUrl } from './tmdb'
+
+describe('PHub 4 API core, isolation, and player resolution', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('resolves primary and secondary API keys from env and falls back safely', () => {
+    const empty = resolvePhub4ApiKeys({})
+    expect(empty).toEqual([DEFAULT_PHUB4_PRIMARY_KEY, DEFAULT_PHUB4_SECONDARY_KEY].filter(Boolean))
+
+    const overridden = resolvePhub4ApiKeys({
+      PHUB4_API_KEY: 'vlk_custom_1',
+      PHUB4_API_KEY_FALLBACK: 'vlk_custom_2',
+    })
+    expect(overridden).toEqual(['vlk_custom_1', 'vlk_custom_2'])
+  })
+
+  it('builds upstream targets for videos, taxonomies, video detail, and search', () => {
+    const videosTarget = buildPhub4Target(
+      new URLSearchParams('action=videos&tag=brunette&has_4k=true&page=2'),
+    )
+    expect(videosTarget.url).toContain('/videos?')
+    expect(videosTarget.url).toContain('tag=brunette')
+    expect(videosTarget.url).toContain('has_4k=true')
+    expect(videosTarget.url).toContain('page=2')
+
+    const singleVideo = buildPhub4Target(new URLSearchParams('action=video&id=phub4-135569'))
+    expect(singleVideo.url).toBe('https://pornapi.sbs/wp-json/video-library/v1/videos/135569')
+
+    const taxonomies = buildPhub4Target(new URLSearchParams('action=taxonomies&include=tags&limit=18'))
+    expect(taxonomies.url).toContain('/taxonomies?')
+    expect(taxonomies.url).toContain('include=tags')
+  })
+
+  it('falls back to the secondary API key when the primary key receives 429 or 401', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: 'Rate limit exceeded' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ items: INITIAL_PHUB4_VIDEOS.slice(0, 2) }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await proxyPhub4Request({
+      searchParams: new URLSearchParams('action=videos&page=1'),
+      env: {
+        PHUB4_API_KEY: 'vlk_test_primary',
+        PHUB4_API_KEY_FALLBACK: 'vlk_test_secondary',
+      },
+    })
+
+    expect(result.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
+      Authorization: 'Bearer vlk_test_primary',
+    })
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({
+      Authorization: 'Bearer vlk_test_secondary',
+    })
+  })
+
+  it('parses pornapi.sbs CFG player sources and picks the healthy stream mirror', async () => {
+    const cfgPayload = JSON.stringify({
+      title: 'Test Scene',
+      poster: 'https://pornapi.sbs/wp-content/uploads/vl-posters/test.jpg',
+      sources: {
+        '4k': [
+          { u: 'https://phoenixcdn.hornyhill.st/4k/broken.mp4?token=abc;def', p: 0 },
+          { u: 'https://still-glitter-754f.rambalac123456.workers.dev/streamproxy.php?id=4k', p: 1 },
+        ],
+        '720p': [
+          { u: 'https://phoenixcdn.hornyhill.st/720/broken.mp4', p: 0 },
+          { u: 'https://still-glitter-754f.rambalac123456.workers.dev/streamproxy.php?id=720p', p: 1 },
+        ],
+      },
+    })
+    const html = `<!doctype html><script>var CFG=${cfgPayload};var player=null;</script>`
+
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('?vl_embed=135569')) {
+        expect(init?.headers).toMatchObject({ Referer: 'https://pornapi.sbs/' })
+        return {
+          ok: true,
+          status: 200,
+          text: async () => html,
+        }
+      }
+      if (url.includes('phoenixcdn.hornyhill.st')) {
+        return {
+          ok: false,
+          status: 500,
+          headers: new Headers({ 'content-type': 'text/html' }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'video/mp4' }),
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const resolved = await resolvePhub4Player('phub4-135569')
+    expect(resolved.ok).toBe(true)
+    expect(resolved.videoId).toBe('135569')
+    expect(resolved.defaultQuality).toBe('720p')
+    expect(resolved.defaultUrl).toContain('workers.dev/streamproxy.php?id=720p')
+    expect(resolved.streams.find((s) => s.quality === '4k')?.url).toContain(
+      'workers.dev/streamproxy.php?id=4k',
+    )
+  })
+
+  it('strictly isolates PHub 4 titles from mainstream TMDB titles and other Lord tabs', () => {
+    const phub4Movie = phub4ToMovie(INITIAL_PHUB4_VIDEOS[0])
+    expect(phub4Movie.id).toBe('phub4-135569')
+    expect(phub4Movie.label).toBe('PHub 4')
+    expect(isPhub4Movie(phub4Movie)).toBe(true)
+    expect(isLordAdultMovie(phub4Movie)).toBe(true)
+    expect(isPhubMovie(phub4Movie)).toBe(false)
+    expect(isHentaiMovie(phub4Movie)).toBe(false)
+    expect(buildStreamUrl(phub4Movie, 'phub4')).toBe('https://pornapi.sbs/?vl_embed=135569')
+
+    const pollutedMainstream = sanitizeMovieEmbed(
+      normalizeMovie({
+        ...phub4Movie,
+        id: 'tmdb-movie-999',
+        tmdbId: 999,
+        tmdbType: 'movie',
+      }),
+    )
+    expect(pollutedMainstream.embedUrl).toBeUndefined()
+    expect(isPhub4Movie(pollutedMainstream)).toBe(false)
+    expect(isLordAdultMovie(pollutedMainstream)).toBe(false)
+  })
+})

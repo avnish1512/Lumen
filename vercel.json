@@ -58,6 +58,7 @@
     { "source": "/api/eporner", "destination": "/api/hub?kind=eporner" },
     { "source": "/api/xvid", "destination": "/api/hub?kind=xvid" },
     { "source": "/api/adultembed", "destination": "/api/hub?kind=adultembed" },
+    { "source": "/api/phub4", "destination": "/api/hub?kind=phub4" },
     { "source": "/api/smart-download", "destination": "/api/hub?kind=smart-download" },
     { "source": "/api/vpn-check", "destination": "/api/hub?kind=vpn-check" },
     { "source": "/api/vpn/:action", "destination": "/api/hub?kind=vpn&action=:action" },

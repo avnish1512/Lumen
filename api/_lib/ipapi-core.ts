@@ -1,8 +1,9 @@
 export const IPAPI_IS_BASE = 'https://api.ipapi.is'
-export const DEFAULT_IPAPI_IS_KEY = 'b64c8de9731c086866b5'
+export const DEFAULT_IPAPI_IS_KEY = ''
 
 export function resolveIpApiKey(env?: Record<string, string | undefined>): string {
-  const fromEnv = (env?.IPAPI_IS_KEY || env?.VITE_IPAPI_IS_KEY || '').trim()
+  const source = env ?? (typeof process !== 'undefined' ? process.env : undefined)
+  const fromEnv = (source?.IPAPI_IS_KEY || source?.VITE_IPAPI_IS_KEY || '').trim()
   return fromEnv || DEFAULT_IPAPI_IS_KEY
 }
 
@@ -59,9 +60,10 @@ export interface IpApiProxyResponse {
 export async function proxyIpApiLookup({
   query,
   ips,
-  apiKey = DEFAULT_IPAPI_IS_KEY,
+  apiKey = resolveIpApiKey(),
   timeoutMs = 5000,
 }: IpApiProxyRequest): Promise<IpApiProxyResponse> {
+  const cleanKey = (apiKey || '').trim()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
@@ -81,7 +83,7 @@ export async function proxyIpApiLookup({
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ ips: cleanedIps, key: apiKey }),
+        body: JSON.stringify({ ips: cleanedIps, ...(cleanKey ? { key: cleanKey } : {}) }),
         signal: controller.signal,
       })
       clearTimeout(timer)
@@ -101,7 +103,7 @@ export async function proxyIpApiLookup({
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ q: trimmedQuery, key: apiKey }),
+        body: JSON.stringify({ q: trimmedQuery, ...(cleanKey ? { key: cleanKey } : {}) }),
         signal: controller.signal,
       })
       clearTimeout(timer)
@@ -114,7 +116,10 @@ export async function proxyIpApiLookup({
     }
 
     // No explicit query: GET without q looks up the caller/server egress IP.
-    const res = await fetch(`${IPAPI_IS_BASE}/?key=${encodeURIComponent(apiKey)}`, {
+    const lookupUrl = cleanKey
+      ? `${IPAPI_IS_BASE}/?key=${encodeURIComponent(cleanKey)}`
+      : IPAPI_IS_BASE
+    const res = await fetch(lookupUrl, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller.signal,

@@ -97,6 +97,7 @@ import {
   proxyAdultEmbedRequest,
   resolveAdultEmbedApiKey,
 } from './_lib/adultembed-core.js'
+import { proxyPhub4Request } from './_lib/phub4-core.js'
 
 const inMemoryProfilesMap = new Map<string, StoredProfile[]>()
 let globalLordPin = '1408'
@@ -677,6 +678,33 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       res.status(502).json({
         ok: false,
         error: error instanceof Error ? error.message : 'URL analysis failed.',
+      })
+    }
+    return
+  }
+
+  // ---- phub4 (pornapi.sbs Video Library v1 proxy for Lord section) ----
+  if (kind === 'phub4') {
+    const queryParams = new URLSearchParams()
+    for (const [k, v] of Object.entries(req.query)) {
+      if (k === 'kind' || v === undefined) continue
+      const single = Array.isArray(v) ? v[0] : v
+      if (single !== undefined && single !== '') {
+        queryParams.set(k, String(single))
+      }
+    }
+    try {
+      const result = await proxyPhub4Request({
+        searchParams: queryParams,
+        env,
+        timeoutMs: 4800,
+      })
+      res.setHeader('Cache-Control', result.cacheControl)
+      res.status(result.status).json(result.data)
+    } catch (error) {
+      res.status(502).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Could not reach PHub 4 API.',
       })
     }
     return
@@ -1396,7 +1424,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
     }
     try {
-      const apiKey = process.env.PHUB_API_KEY || '2ceb712d93165c1f69e2ff70948aa09705f7da4610ffb0caec764f224ef1b8f1'
+      const apiKey = (process.env.PHUB_API_KEY || '').trim()
+      if (!apiKey) {
+        res.status(503).json({ success: false, error: 'PHUB_API_KEY is not configured on the server.' })
+        return
+      }
       const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
       const targetUrl = `https://porn-api.com/api/v1/public${cleanEndpoint}${query.toString() ? `?${query.toString()}` : ''}`
       const controller = new AbortController()

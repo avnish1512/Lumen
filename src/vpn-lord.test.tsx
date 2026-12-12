@@ -67,7 +67,7 @@ describe('Lumen VPN — Control Plane, ipapi.is & Modal UI', () => {
   })
 
   it('keeps ipapi.is key server-side and extracts public client IP safely', () => {
-    expect(resolveIpApiKey()).toBe(DEFAULT_IPAPI_IS_KEY)
+    expect(resolveIpApiKey({})).toBe(DEFAULT_IPAPI_IS_KEY)
     expect(resolveIpApiKey({ IPAPI_IS_KEY: 'custom-server-key' })).toBe('custom-server-key')
 
     expect(extractClientPublicIp({ 'x-forwarded-for': '203.0.113.5, 10.0.0.1' })).toBe('203.0.113.5')

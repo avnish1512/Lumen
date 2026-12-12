@@ -24,6 +24,8 @@ export type HlsPlayerProps = {
   title?: string
   /** Playback position in seconds to resume from. */
   startTime?: number
+  /** Force direct HTML5 <video> playback (e.g. MP4 proxy URLs without .mp4 extension). */
+  directMedia?: boolean
   /** Fired once playback actually begins (useful for "continue watching"). */
   onPlay?: () => void
   /** Fired periodically during playback with current position and total duration. */
@@ -45,6 +47,7 @@ export function HlsPlayer({
   controls = true,
   title,
   startTime = 0,
+  directMedia = false,
   onPlay,
   onTimeUpdate,
   onPause,
@@ -82,7 +85,7 @@ export function HlsPlayer({
     }
 
     // Safari / iOS play HLS natively, and direct MP4/WebM/MOV files play via native <video>.
-    const isDirectVideo = /\.(mp4|webm|mov)(\?|#|$)/i.test(src)
+    const isDirectVideo = directMedia || /\.(mp4|webm|mov)(\?|#|$)/i.test(src) || /streamproxy\.php/i.test(src)
     const canPlayNative = isDirectVideo || Boolean(video.canPlayType('application/vnd.apple.mpegurl'))
 
     if (isDirectVideo || !Hls.isSupported()) {

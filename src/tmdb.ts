@@ -39,6 +39,7 @@ export type StreamProvider =
   | 'upload18'
   | 'eporner'
   | 'adultembed'
+  | 'phub4'
 
 export function isStreamProvider(value: string | null | undefined): value is StreamProvider {
   return (
@@ -70,7 +71,8 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'phubplay' ||
     value === 'upload18' ||
     value === 'eporner' ||
-    value === 'adultembed'
+    value === 'adultembed' ||
+    value === 'phub4'
   )
 }
 
@@ -336,6 +338,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'PHub 1',
     logo: 'PH1',
     description: 'PHub 1 · HD Studio & Amateur Player',
+  },
+  {
+    id: 'phub4',
+    name: 'PHub 4',
+    logo: 'PH4',
+    description: 'PHub 4 · 4K Video Library',
   },
 ]
 
@@ -833,29 +841,23 @@ function buildSuperEmbedPlayerUrl(movie: Movie, preferredServer = '0') {
   return `/se_player.php?${params}`
 }
 
-export const DEFAULT_NHD_API_KEYS: string[] = [
-  '0199408580445829daf06ffd9a18837d0ea05f3f1ba3e04b',
-  '5aff87af6a0fb36e538cf65695f9e044f1130a7cf1234401',
-  'b3ee52b1b9fc1fa964fd93a1ce448323bc79dd79b57aecf3',
-  '82430d4ced4d3231dceff831d8a84dcb370f2ccdd2deecf0',
-  'b4e96a06d05f6913e34da245f56ae80943b76fb902219797',
-  '06f9331a602e176c56a3adc7b634d93954bed52798627895',
-  '52a1db710752fa558f4d7b3bd97d54ca618247079f3ea6f1',
-  'e43ef3e1a91882ff6060185c5255949f7bca24d4b12f81bd',
-  '44999a0868d7b24a08c156bcef9760d48acb000edec16d65',
-  '23355ed9a4fd13f8bfca53f87846fa1b3b1b457f595ee2ca',
-  '6441039ee184801c162d113d965f1a6f90b247613365d36a',
-  'b0f2397f0dde59f58ee5b9a25ecea1da7fb7c0ec8929677d',
-  '04f927103a8a7730a5a0ca2d1450a750769fd613e5f4f9b6',
-]
+export const DEFAULT_NHD_API_KEYS: string[] = []
 
 export function getNhdApiKey(seed?: string | number): string {
+  const procEnv =
+    typeof process !== 'undefined' && process?.env
+      ? (process.env as Record<string, string | undefined>)
+      : undefined
   const envKeysRaw =
     (typeof import.meta !== 'undefined' &&
       (import.meta.env?.VITE_NHD_API_KEYS ||
         import.meta.env?.VITE_NHD_API_KEY ||
         import.meta.env?.NHD_API_KEYS ||
         import.meta.env?.NHD_API_KEY)) ||
+    procEnv?.VITE_NHD_API_KEYS ||
+    procEnv?.VITE_NHD_API_KEY ||
+    procEnv?.NHD_API_KEYS ||
+    procEnv?.NHD_API_KEY ||
     ''
 
   const envKeys = envKeysRaw
@@ -880,7 +882,7 @@ export function getNhdApiKey(seed?: string | number): string {
   return pool[0]
 }
 
-export const NHD_API_KEY = DEFAULT_NHD_API_KEYS[0]
+export const NHD_API_KEY = ''
 
 function buildNhdUrl(movie: Movie): string {
   const seed = movie.anilistId || movie.tmdbId || movie.id || movie.title || 'default'
@@ -1159,6 +1161,23 @@ export function buildStreamUrl(
     }
     const cleanSlug = movie.hentaiSlug?.replace(/^phub3-/, '') || movie.id.replace(/^phub3-/, '')
     return `https://www.eporner.com/embed/${cleanSlug}/`
+  }
+
+  // 1a2. Explicit PHub 4 videos (`phub4-*`)
+  if (
+    !movie.tmdbId &&
+    (movie.label === 'PHub 4' ||
+      movie.type === 'PHub 4 Video' ||
+      movie.id.startsWith('phub4-') ||
+      (movie.hentaiSlug && movie.hentaiSlug.startsWith('phub4-')) ||
+      provider === 'phub4' ||
+      movie.embedUrl?.includes('pornapi.sbs/?vl_embed='))
+  ) {
+    if (movie.embedUrl) {
+      return movie.embedUrl
+    }
+    const cleanSlug = (movie.hentaiSlug || movie.id).replace(/^phub4-/, '')
+    return `https://pornapi.sbs/?vl_embed=${encodeURIComponent(cleanSlug)}`
   }
 
   // 1b. Explicit AdultEmbed / PHub 1 API videos (`ae-*`) must take precedence before legacy `phub1-*`

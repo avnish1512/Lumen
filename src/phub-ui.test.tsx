@@ -56,6 +56,7 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
     expect(screen.getAllByText('PHub 1').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('PHub 2').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('PHub 3').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('PHub 4').length).toBeGreaterThanOrEqual(1)
 
     const root = container.querySelector('.lord-screen')
     expect(root).toHaveClass('is-yt-phub')
@@ -110,5 +111,22 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
     expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
     const fetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(fetchCalls.some((url) => url.includes('eporner') && url.includes('query=indian'))).toBe(true)
+
+    // Switch to PHub 4 and confirm YouTube Home grid + 4K Library fetch render cleanly
+    rerender(
+      <LordScreen
+        movies={[]}
+        rails={[]}
+        loading={false}
+        activeTab="phub4"
+        onPlay={onPlay}
+        onBack={onBack}
+        onToggleSave={onToggleSave}
+      />,
+    )
+    expect(container.querySelector('.yt-phub-container')).toBeInTheDocument()
+    expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
+    const phub4FetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
+    expect(phub4FetchCalls.some((url) => url.includes('/api/phub4'))).toBe(true)
   })
 })

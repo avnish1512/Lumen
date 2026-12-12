@@ -464,6 +464,35 @@ export async function deleteRemoteMovieProgress(
   const prof = (profileName || (key.includes('::') ? key.split('::')[1] : '')).trim().toLowerCase()
   progressMemoryCache.clear()
 
+  // Purge any matching queued offline writes so deleted items leave zero trace
+  try {
+    const targetIds = new Set<string>([
+      String(movieId).trim(),
+      String(movieId).trim().replace(/^(movie|tv)-/, ''),
+    ])
+    if (extra?.tmdbId != null) {
+      const t = String(extra.tmdbId).trim()
+      targetIds.add(t)
+      targetIds.add(`movie-${t}`)
+      targetIds.add(`tv-${t}`)
+    }
+    const queue = readOfflineQueue()
+    if (queue.length > 0) {
+      const filteredQueue = queue.filter((q) => {
+        const qUser = (q.user_id || '').trim().toLowerCase()
+        const qProf = (q.profile_name || '').trim().toLowerCase()
+        if (qUser !== userEmail) return true
+        if (prof && qProf && qProf !== prof) return true
+        return !targetIds.has(String(q.content_id || '').trim())
+      })
+      if (filteredQueue.length !== queue.length) {
+        writeOfflineQueue(filteredQueue)
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   try {
     const payload: Record<string, any> = {
       key,

@@ -110,7 +110,66 @@ describe('Profile-Aware Continue Watching Database & API Integration', () => {
       expect(res.ok).toBe(true)
       expect(savedBody).not.toBeNull()
       expect(savedBody[0].key).toBe('user@example.com::alice::movie-550')
+      expect(savedBody[0].account_email).toBe('user@example.com')
+      expect(savedBody[0].profile_name).toBe('alice')
+      expect(savedBody[0].content_id).toBe('movie-550')
       expect(savedBody[0].data.profile_name).toBe('alice')
+    })
+
+    it('strictly isolates profiles so an empty profile never inherits another profile or legacy rows', async () => {
+      const calls: string[] = []
+      globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+        calls.push(url)
+        // Suppose Bob has 0 rows in Supabase; must NOT fall back to querying user-wide rows
+        return {
+          ok: true,
+          json: async () => [],
+        } as Response
+      })
+
+      const bobRes = await fetchUserWatchProgress(mockConfig, 'user@example.com', 'bob')
+      expect(calls.length).toBe(1)
+      expect(calls[0]).toContain(encodeURIComponent('user@example.com::bob'))
+      expect(bobRes.records).toEqual([])
+      expect(bobRes.history).toEqual({})
+    })
+
+    it('hard-deletes watch progress and removes empty composite rows so zero trace remains', async () => {
+      const deletedUrls: string[] = []
+      const postedBodies: any[] = []
+      globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          deletedUrls.push(url)
+          return { ok: true } as Response
+        }
+        if (url.includes('select=data') && !init?.method) {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                data: {
+                  'movie-550': { movie: { id: 'movie-550', tmdbId: 550 } },
+                },
+              },
+            ],
+          } as Response
+        }
+        if (init?.method === 'POST') {
+          postedBodies.push(JSON.parse(String(init.body)))
+          return { ok: true } as Response
+        }
+        return { ok: true, json: async () => [] } as Response
+      })
+
+      const res = await deleteUserWatchRecord(mockConfig, 'user@example.com', 'movie-550', [550], 'alice')
+      expect(res.ok).toBe(true)
+      expect(deletedUrls.some((u) => u.includes(encodeURIComponent('user@example.com::alice::movie-550')))).toBe(true)
+      expect(deletedUrls.some((u) => u.includes('account_email=eq.user%40example.com&profile_name=eq.alice&content_id=eq.movie-550'))).toBe(true)
+      // Composite row became empty -> must be DELETED, never re-posted as {}
+      expect(
+        deletedUrls.some((u) => u.includes(encodeURIComponent('user@example.com::alice::continue_watching'))),
+      ).toBe(true)
+      expect(postedBodies.length).toBe(0)
     })
 
     it('deletes watch progress targeting the specific profile', async () => {

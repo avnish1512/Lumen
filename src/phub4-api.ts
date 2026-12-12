@@ -1,0 +1,585 @@
+import { normalizeMovie, type Movie } from './omdb'
+
+export type Phub4NamedSlug = {
+  name: string
+  slug: string
+  video_count?: number
+}
+
+export type Phub4Video = {
+  id: number
+  title: string
+  description?: string
+  embed_url?: string
+  duration_seconds?: number
+  duration_formatted?: string
+  release_date?: string
+  tags?: string[]
+  channel?: Phub4NamedSlug | null
+  network?: Phub4NamedSlug | null
+  actors?: Phub4NamedSlug[]
+  poster?: {
+    local_url?: string
+  } | null
+  views?: number
+  updated_at?: string
+  has_4k?: boolean
+}
+
+export type Phub4CatalogResult = {
+  items: Phub4Video[]
+  pagination: {
+    page: number
+    per_page: number
+    total: number
+    total_pages: number
+    has_prev?: boolean
+    has_next?: boolean
+  }
+}
+
+export type Phub4CategoryPill = {
+  name: string
+  slug: string
+}
+
+export const DEFAULT_PHUB4_CATEGORIES: Phub4CategoryPill[] = [
+  { name: 'All', slug: '' },
+  { name: '4K', slug: '__4k__' },
+  { name: 'Brunette', slug: 'brunette' },
+  { name: 'Blowjob', slug: 'blowjob' },
+  { name: 'Big Tits', slug: 'big-tits' },
+  { name: 'Blonde', slug: 'blonde' },
+  { name: 'Pussy Licking', slug: 'pussy-licking' },
+  { name: 'Deepthroat', slug: 'deepthroat' },
+  { name: 'Cumshot', slug: 'cumshot' },
+  { name: 'Facial', slug: 'facial' },
+  { name: 'Doggystyle', slug: 'doggystyle' },
+  { name: 'Big Cock', slug: 'big-cock' },
+  { name: 'Big Ass', slug: 'big-ass' },
+  { name: 'Natural Tits', slug: 'natural-tits' },
+  { name: 'Small Tits', slug: 'small-tits' },
+  { name: 'Cowgirl', slug: 'cowgirl' },
+]
+
+export const INITIAL_PHUB4_VIDEOS: Phub4Video[] = [
+  {
+    id: 135569,
+    title: "My Pervy Family - Ethan Seeks - Indica Marie - You're Not Going To Let Me Say No, Are You??",
+    description: "Full Length My Pervy Family - Ethan Seeks - Indica Marie - You're Not Going To Let Me Say No, Are You??",
+    embed_url: 'https://pornapi.sbs/?vl_embed=135569',
+    duration_seconds: 1650,
+    duration_formatted: '27:30',
+    release_date: '2026-11-06T00:00:00Z',
+    tags: ['4K', 'Big Tits', 'Blowjob', 'Brunette', 'Deepthroat'],
+    channel: { name: 'My Pervy Family', slug: 'my-pervy-family' },
+    actors: [
+      { name: 'Ethan Seeks', slug: 'ethan-seeks' },
+      { name: 'Indica Marie', slug: 'indica-marie' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93822987.jpg' },
+    views: 1633,
+    has_4k: true,
+  },
+  {
+    id: 135574,
+    title: 'New Sensations - Dorian Del Isla - Chloe Rose - Seducing My Stepdad',
+    description: 'Full Length New Sensations - Dorian Del Isla - Chloe Rose - Seducing My Stepdad',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135574',
+    duration_seconds: 2148,
+    duration_formatted: '35:48',
+    release_date: '2026-11-06T00:00:00Z',
+    tags: ['4K', 'Blonde', 'Deepthroat', 'Small Tits'],
+    channel: { name: 'New Sensations', slug: 'new-sensations' },
+    actors: [
+      { name: 'Chloe Rose', slug: 'chloe-rose' },
+      { name: 'Dorian Del Isla', slug: 'dorian-del-isla' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93822982.jpg' },
+    views: 1497,
+    has_4k: true,
+  },
+  {
+    id: 135823,
+    title: 'MILFY - Isiah Maxwell - Koda Monroe - Voluptuous MILF Craves Big Cock',
+    description: 'Full Length MILFY - Isiah Maxwell - Koda Monroe - Voluptuous MILF Craves Big Cock',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135823',
+    duration_seconds: 2357,
+    duration_formatted: '39:17',
+    release_date: '2026-11-18T00:00:00Z',
+    tags: ['4K', 'Big Ass', 'Big Tits', 'Blonde', 'Blowjob'],
+    channel: { name: 'MILFY', slug: 'milfy' },
+    actors: [
+      { name: 'Isiah Maxwell', slug: 'isiah-maxwell' },
+      { name: 'Koda Monroe', slug: 'koda-monroe' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823263.jpg' },
+    views: 788,
+    has_4k: true,
+  },
+  {
+    id: 135607,
+    title: "Office POV - Reina O'Hara - The Woman Behind Madam Mori",
+    description: "Full Length Office POV - Reina O'Hara - The Woman Behind Madam Mori",
+    embed_url: 'https://pornapi.sbs/?vl_embed=135607',
+    duration_seconds: 2566,
+    duration_formatted: '42:46',
+    release_date: '2026-11-09T00:00:00Z',
+    tags: ['4K', 'Petite'],
+    channel: { name: 'Office POV', slug: 'office-pov' },
+    actors: [{ name: 'Reina Ohara', slug: 'reina-ohara' }],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823041.jpg' },
+    views: 464,
+    has_4k: true,
+  },
+  {
+    id: 135645,
+    title: 'BLACKED RAW - Scarlet Skies - Mannie Coco - Flexible Red Head Gives Sloppy Top',
+    description: 'Full Length BLACKED RAW - Scarlet Skies - Mannie Coco',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135645',
+    duration_seconds: 2079,
+    duration_formatted: '34:39',
+    release_date: '2026-11-12T00:00:00Z',
+    tags: ['4K', 'Blowjob', 'Cowgirl', 'Deepthroat', 'Doggystyle'],
+    channel: { name: 'BLACKED RAW', slug: 'blacked-raw' },
+    actors: [
+      { name: 'Mannie Coco', slug: 'mannie-coco' },
+      { name: 'Scarlet Skies', slug: 'scarlet-skies' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823106.jpg' },
+    views: 297,
+    has_4k: true,
+  },
+  {
+    id: 135692,
+    title: 'BBC Pie - Kaby Snow - CC Wilde - Our New Roommate Agreement',
+    description: 'Full Length BBC Pie - Kaby Snow - CC Wilde',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135692',
+    duration_seconds: 3071,
+    duration_formatted: '51:11',
+    release_date: '2026-07-25T00:00:00Z',
+    tags: ['4K', 'Big Cock', 'Interracial'],
+    channel: { name: 'BBC Pie', slug: 'bbc-pie' },
+    actors: [
+      { name: 'CC Wilde', slug: 'cc-wilde' },
+      { name: 'Kaby Snow', slug: 'kaby-snow' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823069.jpg' },
+    views: 286,
+    has_4k: true,
+  },
+  {
+    id: 135594,
+    title: 'TUSHY RAW - Eve Sweet - Parker Ambrose - Eve Stretches Her Little Hole',
+    description: 'Full Length TUSHY RAW - Eve Sweet - Parker Ambrose',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135594',
+    duration_seconds: 1817,
+    duration_formatted: '30:17',
+    release_date: '2026-11-08T00:00:00Z',
+    tags: ['4K', 'Anal', 'Blowjob', 'Cowgirl', 'Doggystyle'],
+    channel: { name: 'TUSHY RAW', slug: 'tushy-raw' },
+    actors: [
+      { name: 'Eve Sweet', slug: 'eve-sweet' },
+      { name: 'Parker Ambrose', slug: 'parker-ambrose' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823032.jpg' },
+    views: 285,
+    has_4k: true,
+  },
+  {
+    id: 135651,
+    title: 'New Sensations - Tiffany Watson - Macy Meadows - Adira Allure - Squirting #10',
+    description: 'Full Length New Sensations - Squirting #10',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135651',
+    duration_seconds: 1089,
+    duration_formatted: '18:09',
+    release_date: '2026-11-12T00:00:00Z',
+    tags: ['4K', 'Compilation', 'Squirt'],
+    channel: { name: 'New Sensations', slug: 'new-sensations' },
+    actors: [
+      { name: 'Adira Allure', slug: 'adira-allure' },
+      { name: 'Tiffany Watson', slug: 'tiffany-watson' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823082.jpg' },
+    views: 284,
+    has_4k: true,
+  },
+  {
+    id: 164333,
+    title: "Scarlett Rosewood, Maria May – Hot Stepmom Fucks Stepdaughter's Tutor – MomIsHorny",
+    description: "Full Length Scarlett Rosewood, Maria May – Hot Stepmom Fucks Stepdaughter's Tutor",
+    embed_url: 'https://pornapi.sbs/?vl_embed=164333',
+    duration_seconds: 2375,
+    duration_formatted: '39:35',
+    release_date: '2026-12-11T21:36:25Z',
+    tags: ['Big Ass', 'Big Tits', 'MILF'],
+    channel: { name: 'MomIsHorny', slug: 'momishorny' },
+    actors: [
+      { name: 'Maria May', slug: 'maria-may' },
+      { name: 'Scarlett Rosewood', slug: 'scarlett-rosewood' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/s2v97179.webp' },
+    views: 240,
+    has_4k: false,
+  },
+  {
+    id: 135595,
+    title: 'Mature.nl - Bruno Baxter - Marty Booby - 57 Year Old Granny Seduction',
+    description: 'Full Length Mature.nl - Bruno Baxter - Marty Booby',
+    embed_url: 'https://pornapi.sbs/?vl_embed=135595',
+    duration_seconds: 1658,
+    duration_formatted: '27:38',
+    release_date: '2026-11-08T00:00:00Z',
+    tags: ['4K', 'Big Ass', 'Big Tits', 'Blonde', 'Blowjob'],
+    channel: { name: 'Mature.nl', slug: 'mature-nl' },
+    actors: [
+      { name: 'Bruno Baxter', slug: 'bruno-baxter' },
+      { name: 'Marty Booby', slug: 'marty-booby' },
+    ],
+    poster: { local_url: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93823036.jpg' },
+    views: 360,
+    has_4k: true,
+  },
+]
+
+const STORAGE_PREFIX = 'lumen.phub4.cache.v1.'
+const MEMORY_TTL_MS = 15 * 60 * 1000
+const STORAGE_TTL_MS = 2 * 60 * 60 * 1000
+
+const memoryCache = new Map<string, { result: Phub4CatalogResult; timestamp: number }>()
+const inFlightRequests = new Map<string, Promise<Phub4CatalogResult>>()
+let cachedCategories: { items: Phub4CategoryPill[]; timestamp: number } | null = null
+
+export interface Phub4Query {
+  query?: string
+  tagSlug?: string
+  has4kOnly?: boolean
+  orderby?: 'views' | 'release_date' | 'duration'
+  page?: number
+  perPage?: number
+  signal?: AbortSignal
+}
+
+function getCacheKey(q: Phub4Query): string {
+  return JSON.stringify({
+    query: (q.query || '').trim().toLowerCase(),
+    tagSlug: q.tagSlug || '',
+    has4kOnly: Boolean(q.has4kOnly),
+    orderby: q.orderby || 'views',
+    page: q.page || 1,
+    perPage: q.perPage || 24,
+  })
+}
+
+function readStorageCache(key: string): Phub4CatalogResult | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null
+    const raw = window.localStorage.getItem(STORAGE_PREFIX + key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { result: Phub4CatalogResult; timestamp: number }
+    if (
+      parsed?.result?.items?.length > 0 &&
+      Date.now() - parsed.timestamp < STORAGE_TTL_MS
+    ) {
+      return parsed.result
+    }
+  } catch {
+    // ignore
+  }
+  return null
+}
+
+function writeStorageCache(key: string, result: Phub4CatalogResult): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    if (result.items.length === 0) return
+    window.localStorage.setItem(
+      STORAGE_PREFIX + key,
+      JSON.stringify({ result, timestamp: Date.now() }),
+    )
+  } catch {
+    // ignore
+  }
+}
+
+export function formatPhub4Duration(video: Pick<Phub4Video, 'duration_formatted' | 'duration_seconds'>): string {
+  const fmt = (video.duration_formatted || '').trim()
+  if (fmt) {
+    return fmt.startsWith('00:') ? fmt.slice(3) : fmt
+  }
+  const sec = Number(video.duration_seconds || 0)
+  if (sec > 0) {
+    const mins = Math.floor(sec / 60)
+    const rem = sec % 60
+    return `${mins}:${String(rem).padStart(2, '0')}`
+  }
+  return 'Full Video'
+}
+
+export function phub4ToMovie(video: Phub4Video): Movie {
+  const posterUrl = video.poster?.local_url || ''
+  const tags = (video.tags || [])
+    .filter((t) => t && t.toLowerCase() !== 'hentai')
+    .slice(0, 4)
+  const actors = (video.actors || []).map((a) => a.name).filter(Boolean)
+  const channelName = video.channel?.name || video.network?.name || 'PHub 4'
+  const releaseYear = video.release_date ? video.release_date.slice(0, 4) : '2026'
+  const embedUrl = video.embed_url || `https://pornapi.sbs/?vl_embed=${video.id}`
+
+  return normalizeMovie({
+    id: `phub4-${video.id}`,
+    title: video.title,
+    label: 'PHub 4',
+    type: 'PHub 4 Video',
+    genres: tags.length > 0 ? tags : [channelName],
+    year: releaseYear,
+    runtime: formatPhub4Duration(video),
+    rating: video.has_4k ? '4K' : 'HD',
+    maturity: '18+',
+    poster: posterUrl,
+    still: posterUrl,
+    hero: posterUrl,
+    synopsis: video.description || `${video.title} · ${channelName}`,
+    cast: actors.length > 0 ? actors : ['Verified Creator'],
+    director: channelName,
+    hentaiSlug: `phub4-${video.id}`,
+    embedUrl,
+    boxOffice: typeof video.views === 'number' && video.views > 0 ? String(video.views) : undefined,
+    isHentaiOcean: false,
+    isJav: false,
+    badges: [video.has_4k ? '4K' : 'HD', channelName],
+  })
+}
+
+export function getCachedPhub4Catalog(query: Phub4Query): Phub4CatalogResult | null {
+  const key = getCacheKey(query)
+  const mem = memoryCache.get(key)
+  if (mem && Date.now() - mem.timestamp < MEMORY_TTL_MS && mem.result.items.length > 0) {
+    return mem.result
+  }
+
+  const stored = readStorageCache(key)
+  if (stored) {
+    memoryCache.set(key, { result: stored, timestamp: Date.now() })
+    return stored
+  }
+
+  const isDefault =
+    !(query.query || '').trim() &&
+    !(query.tagSlug || '').trim() &&
+    !query.has4kOnly &&
+    (!query.orderby || query.orderby === 'views') &&
+    (!query.page || query.page === 1)
+
+  if (isDefault) {
+    return {
+      items: INITIAL_PHUB4_VIDEOS,
+      pagination: {
+        page: 1,
+        per_page: 24,
+        total: 164334,
+        total_pages: 6848,
+        has_prev: false,
+        has_next: true,
+      },
+    }
+  }
+
+  return null
+}
+
+export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4CatalogResult> {
+  const key = getCacheKey(query)
+  const mem = memoryCache.get(key)
+  if (mem && Date.now() - mem.timestamp < MEMORY_TTL_MS && mem.result.items.length > 0) {
+    return mem.result
+  }
+
+  const pending = inFlightRequests.get(key)
+  if (pending) return pending
+
+  const fetchPromise = (async () => {
+    const params = new URLSearchParams()
+    params.set('action', 'videos')
+    params.set('page', String(query.page || 1))
+    params.set('per_page', String(query.perPage || 24))
+    params.set('orderby', query.orderby || 'views')
+    params.set('order', 'desc')
+    if (query.query?.trim()) {
+      params.set('q', query.query.trim())
+    }
+    if (query.tagSlug === '__4k__' || query.has4kOnly) {
+      params.set('has_4k', 'true')
+    } else if (query.tagSlug?.trim()) {
+      params.set('tag', query.tagSlug.trim())
+    }
+
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 4500)
+    const onExternalAbort = () => controller.abort()
+    if (query.signal) {
+      if (query.signal.aborted) controller.abort()
+      query.signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+
+    try {
+      const response = await fetch(`/api/phub4?${params.toString()}`, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      })
+      if (!response.ok) {
+        throw new Error(`PHub 4 HTTP ${response.status}`)
+      }
+      const data = (await response.json()) as Partial<Phub4CatalogResult>
+      const items = Array.isArray(data.items) ? data.items : []
+      const result: Phub4CatalogResult = {
+        items,
+        pagination: {
+          page: data.pagination?.page ?? query.page ?? 1,
+          per_page: data.pagination?.per_page ?? query.perPage ?? 24,
+          total: data.pagination?.total ?? items.length,
+          total_pages: data.pagination?.total_pages ?? 1,
+          has_prev: data.pagination?.has_prev ?? false,
+          has_next: data.pagination?.has_next ?? false,
+        },
+      }
+      if (result.items.length > 0) {
+        memoryCache.set(key, { result, timestamp: Date.now() })
+        writeStorageCache(key, result)
+      }
+      return result
+    } catch (err) {
+      const fallback = getCachedPhub4Catalog(query)
+      if (fallback) return fallback
+      throw err
+    } finally {
+      clearTimeout(timeoutId)
+      if (query.signal) {
+        query.signal.removeEventListener('abort', onExternalAbort)
+      }
+      inFlightRequests.delete(key)
+    }
+  })()
+
+  inFlightRequests.set(key, fetchPromise)
+  return fetchPromise
+}
+
+export async function fetchPhub4Categories(): Promise<Phub4CategoryPill[]> {
+  if (cachedCategories && Date.now() - cachedCategories.timestamp < 30 * 60 * 1000) {
+    return cachedCategories.items
+  }
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 2500)
+  try {
+    const res = await fetch(
+      '/api/phub4?action=taxonomies&include=tags&orderby=count&order=desc&limit=18',
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+    if (!res.ok) return DEFAULT_PHUB4_CATEGORIES
+    const data = (await res.json()) as {
+      tags?: { items?: Array<{ name: string; slug: string }> }
+    }
+    const rawTags = data?.tags?.items
+    if (Array.isArray(rawTags) && rawTags.length > 0) {
+      const items: Phub4CategoryPill[] = [
+        { name: 'All', slug: '' },
+        { name: '4K', slug: '__4k__' },
+        ...rawTags
+          .filter((t) => t?.slug && t?.name && t.slug !== '4k' && t.name.toLowerCase() !== 'hentai')
+          .slice(0, 14)
+          .map((t) => ({ name: t.name, slug: t.slug })),
+      ]
+      cachedCategories = { items, timestamp: Date.now() }
+      return items
+    }
+    return DEFAULT_PHUB4_CATEGORIES
+  } catch {
+    return DEFAULT_PHUB4_CATEGORIES
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+export interface Phub4ResolvedPlayerResult {
+  ok: boolean
+  videoId: string
+  title?: string
+  poster?: string
+  embedUrl: string
+  defaultUrl: string | null
+  defaultQuality: string | null
+  streams: Array<{ quality: string; url: string }>
+}
+
+const resolvedPhub4PlayerCache = new Map<
+  string,
+  { data: Phub4ResolvedPlayerResult; timestamp: number }
+>()
+
+export async function fetchPhub4ResolvedPlayer(
+  videoId: number | string,
+  signal?: AbortSignal,
+): Promise<Phub4ResolvedPlayerResult | null> {
+  const cleanId = String(videoId).replace(/^phub4-/, '').trim()
+  if (!cleanId) return null
+
+  const cached = resolvedPhub4PlayerCache.get(cleanId)
+  if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) {
+    return cached.data
+  }
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 5500)
+  const onExternalAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  try {
+    const res = await fetch(
+      `/api/phub4?action=resolve-player&id=${encodeURIComponent(cleanId)}`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+    if (!res.ok) return null
+    const data = (await res.json()) as Phub4ResolvedPlayerResult
+    if (data) {
+      resolvedPhub4PlayerCache.set(cleanId, { data, timestamp: Date.now() })
+      return data
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeoutId)
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort)
+    }
+  }
+}
+
+export async function fetchPhub4Related(
+  movie: Pick<Movie, 'id' | 'genres' | 'director'>,
+  limit = 12,
+): Promise<Movie[]> {
+  try {
+    const tag = (movie.genres || []).find((g) => g && g.toLowerCase() !== 'studio' && g !== '4K')
+    const catalog = await fetchPhub4Catalog({
+      tagSlug: tag ? tag.toLowerCase().replace(/\s+/g, '-') : undefined,
+      perPage: limit + 2,
+      orderby: 'views',
+    })
+    return catalog.items
+      .map(phub4ToMovie)
+      .filter((m) => m.id !== movie.id)
+      .slice(0, limit)
+  } catch {
+    return INITIAL_PHUB4_VIDEOS.map(phub4ToMovie).filter((m) => m.id !== movie.id)
+  }
+}
+
+export function prefetchPhub4Catalog(): void {
+  if (typeof window === 'undefined') return
+  void fetchPhub4Catalog({ orderby: 'views', page: 1 }).catch(() => {})
+}

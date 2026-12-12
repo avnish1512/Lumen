@@ -1,6 +1,5 @@
 export const ADULTEMBED_V1_BASE = 'https://adultembed.com/api/v1'
-export const DEFAULT_ADULTEMBED_API_KEY =
-  'ab77210e835eab9470549ada1aaed374807c58d579fac1e6db584db2af3a87a4'
+export const DEFAULT_ADULTEMBED_API_KEY = ''
 
 const ALLOWED_FILTER_PARAMS = [
   'query',
@@ -22,11 +21,8 @@ const ALLOWED_FILTER_PARAMS = [
 ]
 
 export function resolveAdultEmbedApiKey(env?: Record<string, string | undefined>): string {
-  return (
-    env?.ADULTEMBED_API_KEY ||
-    (typeof process !== 'undefined' ? process.env?.ADULTEMBED_API_KEY : undefined) ||
-    DEFAULT_ADULTEMBED_API_KEY
-  )
+  const source = env ?? (typeof process !== 'undefined' ? process.env : undefined)
+  return (source?.ADULTEMBED_API_KEY || DEFAULT_ADULTEMBED_API_KEY).trim()
 }
 
 export function buildAdultEmbedTarget(searchParams: URLSearchParams): {
@@ -338,6 +334,13 @@ export async function proxyAdultEmbedRequest(options: {
 
   const { url, method, cacheControl } = buildAdultEmbedTarget(options.searchParams)
   const apiKey = options.apiKey || resolveAdultEmbedApiKey()
+  if (!apiKey) {
+    return {
+      status: 503,
+      cacheControl: 'no-store',
+      data: { ok: false, error: 'ADULTEMBED_API_KEY is not configured on the server.' },
+    }
+  }
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? 4500)
 
