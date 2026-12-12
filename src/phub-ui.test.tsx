@@ -6,7 +6,7 @@ import {
   formatYtRelativeTime,
 } from './App'
 
-describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
+describe('Adult, PHub 2, PHub 3, PHub 4 tabs and YouTube Home UI', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
@@ -35,7 +35,7 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
     expect(formatYtRelativeTime(sixDaysAgo)).toBe('6d ago')
   })
 
-  it('renames AdultEmbed tab to PHub 1 and renders YouTube grid layout across PHub 1, 2, and 3', () => {
+  it('replaces PHub 1 with Adult and renders YouTube grid layout across Adult, PHub 2, PHub 3, and PHub 4', () => {
     const onPlay = vi.fn()
     const onBack = vi.fn()
     const onToggleSave = vi.fn()
@@ -45,7 +45,7 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
         movies={[]}
         rails={[]}
         loading={false}
-        activeTab="adultembed"
+        activeTab="adult"
         onPlay={onPlay}
         onBack={onBack}
         onToggleSave={onToggleSave}
@@ -53,11 +53,11 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
     )
 
     expect(screen.queryByText('AdultEmbed')).not.toBeInTheDocument()
-    expect(screen.getAllByText('PHub 1').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('PHub 1')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Adult').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('PHub 2').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('PHub 3').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('PHub 4').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText('Adult').length).toBeGreaterThanOrEqual(1)
 
     const root = container.querySelector('.lord-screen')
     expect(root).toHaveClass('is-yt-phub')
@@ -129,22 +129,6 @@ describe('PHub 1, PHub 2, PHub 3 naming and YouTube Home UI', () => {
     expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
     const phub4FetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(phub4FetchCalls.some((url) => url.includes('/api/phub4'))).toBe(true)
-
-    // Switch to Adult and confirm YouTube Home grid + /api/adult browse fetch render cleanly
-    rerender(
-      <LordScreen
-        movies={[]}
-        rails={[]}
-        loading={false}
-        activeTab="adult"
-        onPlay={onPlay}
-        onBack={onBack}
-        onToggleSave={onToggleSave}
-      />,
-    )
-    expect(container.querySelector('.yt-phub-container')).toBeInTheDocument()
-    expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
-    const adultFetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
-    expect(adultFetchCalls.some((url) => url.includes('/api/adult'))).toBe(true)
+    expect(phub4FetchCalls.some((url) => url.includes('/api/adult'))).toBe(true)
   })
 })

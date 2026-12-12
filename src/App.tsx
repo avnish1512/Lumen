@@ -194,16 +194,9 @@ import {
   prefetchJavCatalog,
 } from './jav-api'
 import {
-  type AdultEmbedVideo,
-  type AdultEmbedCategoryPill,
   INITIAL_ADULTEMBED_VIDEOS,
-  DEFAULT_ADULTEMBED_CATEGORIES,
-  getCachedAdultEmbedCatalog,
-  fetchAdultEmbedCatalog,
   fetchAdultEmbedRelated,
-  fetchAdultEmbedCategories,
   fetchAdultEmbedResolvedPlayer,
-  prefetchAdultEmbedCatalog,
   adultEmbedToMovie,
 } from './adultembed-api'
 import {
@@ -17382,7 +17375,7 @@ export function LordScreen({
   continuePhub3Movies = [],
   continuePhub4Movies = [],
   continueJavMovies = [],
-  continueAdultEmbedMovies = [],
+  continueAdultEmbedMovies: _continueAdultEmbedMovies = [],
   continueAdultMovies = [],
   savedMovies = [],
   savedPhubMovies: _savedPhubMovies = [],
@@ -17391,7 +17384,7 @@ export function LordScreen({
   savedPhub3Movies = [],
   savedPhub4Movies = [],
   savedJavMovies = [],
-  savedAdultEmbedMovies = [],
+  savedAdultEmbedMovies: _savedAdultEmbedMovies = [],
   savedAdultMovies = [],
   currentUser,
   profiles: _profiles = [],
@@ -17426,11 +17419,14 @@ export function LordScreen({
     }))
   }, [rails])
 
-  const [internalTab, setInternalTab] = useState<LordTab>(() => (activeTabProp === 'phub' ? 'phub2' : activeTabProp))
+  const [internalTab, setInternalTab] = useState<LordTab>(() =>
+    activeTabProp === 'phub' || activeTabProp === 'adultembed' ? 'adult' : activeTabProp,
+  )
   const rawLordTab = activeTabProp || internalTab
-  const activeLordTab: LordTab = rawLordTab === 'phub' ? 'phub2' : rawLordTab
+  const activeLordTab: LordTab =
+    rawLordTab === 'phub' || rawLordTab === 'adultembed' ? 'adult' : rawLordTab
   const setActiveLordTab = (tab: LordTab) => {
-    const nextTab = tab === 'phub' ? 'phub2' : tab
+    const nextTab = tab === 'phub' || tab === 'adultembed' ? 'adult' : tab
     setInternalTab(nextTab)
     onTabChange?.(nextTab)
   }
@@ -17503,13 +17499,6 @@ export function LordScreen({
     }
   }, [activeLordTab])
 
-  const [visitedAdultEmbed, setVisitedAdultEmbed] = useState(activeLordTab === 'adultembed')
-  useEffect(() => {
-    if (activeLordTab === 'adultembed') {
-      setVisitedAdultEmbed(true)
-    }
-  }, [activeLordTab])
-
   const [visitedPhub4, setVisitedPhub4] = useState(activeLordTab === 'phub4')
   useEffect(() => {
     if (activeLordTab === 'phub4') {
@@ -17524,11 +17513,10 @@ export function LordScreen({
     }
   }, [activeLordTab])
 
-  // Prefetch JAV, Adult, AdultEmbed & PHub 4 catalogs immediately on LordScreen mount
+  // Prefetch JAV, Adult & PHub 4 catalogs immediately on LordScreen mount
   useEffect(() => {
     prefetchJavCatalog()
     prefetchAdultCatalog()
-    prefetchAdultEmbedCatalog()
     prefetchPhub4Catalog()
   }, [])
 
@@ -17604,7 +17592,6 @@ export function LordScreen({
 
   const isYtPhubTab =
     activeLordTab === 'adult' ||
-    activeLordTab === 'adultembed' ||
     activeLordTab === 'phub2' ||
     activeLordTab === 'phub3' ||
     activeLordTab === 'phub4' ||
@@ -17650,14 +17637,14 @@ export function LordScreen({
               <span>Hentai</span>
             </button>
             <button
-              className={`lord-tab-btn ${activeLordTab === 'adultembed' ? 'is-active' : ''}`}
+              className={`lord-tab-btn ${activeLordTab === 'adult' ? 'is-active' : ''}`}
               type="button"
-              onClick={() => setActiveLordTab('adultembed')}
-              onMouseEnter={() => prefetchAdultEmbedCatalog()}
-              onFocus={() => prefetchAdultEmbedCatalog()}
+              onClick={() => setActiveLordTab('adult')}
+              onMouseEnter={() => prefetchAdultCatalog()}
+              onFocus={() => prefetchAdultCatalog()}
             >
               <Flame size={15} />
-              <span>PHub 1</span>
+              <span>Adult</span>
             </button>
             <button
               className={`lord-tab-btn ${activeLordTab === 'phub2' ? 'is-active' : ''}`}
@@ -17686,16 +17673,6 @@ export function LordScreen({
               <span>PHub 4</span>
             </button>
             <button
-              className={`lord-tab-btn ${activeLordTab === 'adult' ? 'is-active' : ''}`}
-              type="button"
-              onClick={() => setActiveLordTab('adult')}
-              onMouseEnter={() => prefetchAdultCatalog()}
-              onFocus={() => prefetchAdultCatalog()}
-            >
-              <Shield size={15} />
-              <span>Adult</span>
-            </button>
-            <button
               className={`lord-tab-btn ${activeLordTab === 'jav' ? 'is-active' : ''}`}
               type="button"
               onClick={() => setActiveLordTab('jav')}
@@ -17722,8 +17699,6 @@ export function LordScreen({
                         ? 'Adult'
                         : activeLordTab === 'jav'
                         ? 'JAV'
-                        : activeLordTab === 'adultembed'
-                        ? 'PHub 1'
                         : 'Hentai'
               if (
                 window.confirm(
@@ -17740,9 +17715,7 @@ export function LordScreen({
                 ? continueAdultMovies.length === 0
                 : activeLordTab === 'jav'
                 ? continueJavMovies.length === 0
-                : activeLordTab === 'adultembed'
-                  ? continueAdultEmbedMovies.length === 0
-                  : activeLordTab === 'phub2'
+                : activeLordTab === 'phub2'
                     ? continuePhub2Movies.length === 0
                     : activeLordTab === 'phub3'
                       ? continuePhub3Movies.length === 0
@@ -17789,9 +17762,7 @@ export function LordScreen({
                           ? 'Search Adult videos, performers, studios…'
                           : activeLordTab === 'jav'
                         ? 'Search JAV codes, titles…'
-                        : activeLordTab === 'adultembed'
-                          ? 'Search PHub 1 videos…'
-                          : 'Titles, genres…'
+                        : 'Titles, genres…'
                 }
                 value={currentQuery}
                 onChange={(event) => setQuery(event.target.value)}
@@ -17904,25 +17875,6 @@ export function LordScreen({
             continueMovies={continuePhub4Movies}
             savedMovies={savedPhub4Movies}
             phubSeed={phubSeed}
-            onPlay={onPlay}
-            onMarkWatched={onMarkWatched}
-            onRemoveContinue={onRemoveContinue}
-            onRemoveWatchlist={onRemoveWatchlist}
-            onToggleSave={onToggleSave}
-          />
-        )}
-      </div>
-
-      {/* Keep PHub 1 tab alive once visited so tab switching is instant with 0ms delay */}
-      <div style={{ display: activeLordTab === 'adultembed' ? 'block' : 'none' }}>
-        {(visitedAdultEmbed || activeLordTab === 'adultembed') && (
-          <LordAdultEmbedSection
-            searchQuery={tabQueries.adultembed}
-            page={tabPages.adultembed || 1}
-            onPageChange={(p) => handleTabPageChange('adultembed', p)}
-            savedScroll={savedScroll}
-            continueMovies={continueAdultEmbedMovies}
-            savedMovies={savedAdultEmbedMovies}
             onPlay={onPlay}
             onMarkWatched={onMarkWatched}
             onRemoveContinue={onRemoveContinue}
@@ -18070,12 +18022,12 @@ export function LordScreen({
             <span>Hentai</span>
           </button>
           <button
-            className={`lord-mobile-nav-item${activeLordTab === 'adultembed' ? ' is-active' : ''}`}
+            className={`lord-mobile-nav-item${activeLordTab === 'adult' ? ' is-active' : ''}`}
             type="button"
-            onClick={() => setActiveLordTab('adultembed')}
+            onClick={() => setActiveLordTab('adult')}
           >
             <Flame size={16} />
-            <span>PHub 1</span>
+            <span>Adult</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'phub2' ? ' is-active' : ''}`}
@@ -18100,14 +18052,6 @@ export function LordScreen({
           >
             <Sparkles size={16} />
             <span>PHub 4</span>
-          </button>
-          <button
-            className={`lord-mobile-nav-item${activeLordTab === 'adult' ? ' is-active' : ''}`}
-            type="button"
-            onClick={() => setActiveLordTab('adult')}
-          >
-            <Shield size={16} />
-            <span>Adult</span>
           </button>
           <button
             className={`lord-mobile-nav-item${activeLordTab === 'jav' ? ' is-active' : ''}`}
@@ -20296,401 +20240,6 @@ function LordJavSection({
         <div className="jav-empty">
           <Search size={40} />
           <p>No JAV videos found matching your criteria.</p>
-        </div>
-      ) : (
-        <>
-          <YtPhubVideoGrid
-            items={ytCardItems}
-            savedIds={savedIds}
-            onPlay={onPlay}
-            onToggleSave={onToggleSave}
-          />
-
-          {totalPages > 1 && (
-            <div className="yt-home-pagination">
-              <button
-                type="button"
-                className="yt-page-btn"
-                onClick={handlePrevPage}
-                disabled={page <= 1}
-              >
-                <ChevronLeft size={18} />
-                <span>Prev</span>
-              </button>
-
-              <span className="yt-page-info">
-                Page <strong>{page}</strong> of <strong>{totalPages.toLocaleString()}</strong>
-              </span>
-
-              <button
-                type="button"
-                className="yt-page-btn"
-                onClick={handleNextPage}
-                disabled={page >= totalPages}
-              >
-                <span>Next</span>
-                <ChevronRight size={18} />
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-function LordAdultEmbedSection({
-  searchQuery = '',
-  page: pageProp = 1,
-  onPageChange,
-  savedScroll,
-  continueMovies = [],
-  savedMovies = [],
-  onPlay,
-  onMarkWatched,
-  onRemoveContinue,
-  onRemoveWatchlist,
-  onToggleSave,
-}: {
-  searchQuery?: string
-  page?: number
-  onPageChange?: (page: number) => void
-  savedScroll?: number
-  continueMovies?: Movie[]
-  savedMovies?: Movie[]
-  onPlay: (movie: Movie) => void
-  onMarkWatched?: (movie: Movie) => void
-  onRemoveContinue?: (movie: Movie) => void
-  onRemoveWatchlist?: (movie: Movie) => void
-  onToggleSave?: (movie: Movie) => void
-  vpnTrigger?: React.ReactNode
-}) {
-  const [selectedCategory, setSelectedCategory] = useState('')
-  const [orientation, setOrientation] = useState<'all' | 'straight' | 'gay' | 'trans' | 'bi'>('all')
-  const [contentType, setContentType] = useState<'' | 'scene' | 'amateur'>('')
-  const [sort, setSort] = useState<'popular' | 'newest' | 'trending' | 'longest'>('popular')
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const [categoryPills, setCategoryPills] = useState<AdultEmbedCategoryPill[]>(DEFAULT_ADULTEMBED_CATEGORIES)
-  const [internalPage, setInternalPage] = useState(pageProp)
-  const page = pageProp ?? internalPage
-  const setPage = (updater: number | ((prev: number) => number)) => {
-    const nextPage = typeof updater === 'function' ? updater(page) : updater
-    setInternalPage(nextPage)
-    onPageChange?.(nextPage)
-  }
-
-  const prevFiltersRef = useRef({ selectedCategory, orientation, contentType, sort, searchQuery })
-  useEffect(() => {
-    const prev = prevFiltersRef.current
-    if (
-      prev.selectedCategory !== selectedCategory ||
-      prev.orientation !== orientation ||
-      prev.contentType !== contentType ||
-      prev.sort !== sort ||
-      prev.searchQuery !== searchQuery
-    ) {
-      prevFiltersRef.current = { selectedCategory, orientation, contentType, sort, searchQuery }
-      setPage(1)
-    }
-  }, [selectedCategory, orientation, contentType, sort, searchQuery])
-
-  useEffect(() => {
-    let active = true
-    void fetchAdultEmbedCategories().then((items) => {
-      if (active && items.length > 0) {
-        setCategoryPills(items)
-      }
-    })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const initialData = useMemo(
-    () =>
-      getCachedAdultEmbedCatalog({
-        query: searchQuery,
-        categories: selectedCategory,
-        orientation,
-        contentType,
-        sort,
-        page,
-      }),
-    [searchQuery, selectedCategory, orientation, contentType, sort, page],
-  )
-
-  const [videos, setVideos] = useState<AdultEmbedVideo[]>(
-    () => initialData?.results || INITIAL_ADULTEMBED_VIDEOS,
-  )
-  const [loading, setLoading] = useState(!initialData && videos.length === 0)
-  const [error, setError] = useState('')
-  const [totalPages, setTotalPages] = useState(initialData?.pages || 1000)
-
-  useEffect(() => {
-    let active = true
-    const cached = getCachedAdultEmbedCatalog({
-      query: searchQuery,
-      categories: selectedCategory,
-      orientation,
-      contentType,
-      sort,
-      page,
-    })
-
-    if (cached && cached.results.length > 0) {
-      setVideos(cached.results)
-      setTotalPages(cached.pages)
-      setLoading(false)
-      setError('')
-    } else if (videos.length === 0) {
-      setLoading(true)
-    }
-
-    const controller = new AbortController()
-    async function loadVideos() {
-      try {
-        const res = await fetchAdultEmbedCatalog({
-          query: searchQuery,
-          categories: selectedCategory,
-          orientation,
-          contentType,
-          sort,
-          page,
-          perPage: 24,
-          signal: controller.signal,
-        })
-        if (active) {
-          setVideos(res.results)
-          setTotalPages(res.pages)
-          setError('')
-        }
-      } catch {
-        if (active && videos.length === 0) {
-          setError('Failed to load PHub 1 catalog. Please try again.')
-        }
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-
-    void loadVideos()
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [page, selectedCategory, orientation, contentType, sort, searchQuery])
-
-  const rotatedVideos = useMemo(() => {
-    if (searchQuery.trim() || page > 1) return videos
-    return rotateByDailySeed(videos, (getDailySeed() % 11) + 3)
-  }, [videos, searchQuery, page])
-
-  useEffect(() => {
-    if (savedScroll && savedScroll > 0 && !loading && videos.length > 0) {
-      const apply = () => {
-        if (typeof window.scrollTo === 'function') {
-          window.scrollTo({ top: savedScroll, behavior: 'auto' })
-        }
-        const shell = document.querySelector('.app-shell') as HTMLElement
-        if (shell) shell.scrollTop = savedScroll
-      }
-      apply()
-      const t = setTimeout(apply, 60)
-      return () => clearTimeout(t)
-    }
-  }, [savedScroll, loading, videos.length])
-
-  const handlePrevPage = () => {
-    if (page > 1) {
-      setPage((prev) => prev - 1)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
-  }
-
-  const handleNextPage = () => {
-    if (page < totalPages) {
-      setPage((prev) => prev + 1)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
-  }
-
-  const savedIds = useMemo(() => new Set(savedMovies.map((m) => m.id)), [savedMovies])
-  const continueProgressMap = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const m of continueMovies) {
-      if (m.id && typeof m.progress === 'number' && m.progress > 0) {
-        map.set(m.id, m.progress)
-      }
-    }
-    return map
-  }, [continueMovies])
-
-  const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
-    return rotatedVideos.map((video) => {
-      const movie = adultEmbedToMovie(video)
-      const nonHentaiCat = video.categories?.find((c) => c.name.toLowerCase() !== 'hentai')?.name || ''
-      const channelName =
-        video.studio?.name ||
-        video.performers?.[0]?.name ||
-        nonHentaiCat ||
-        'PHub 1'
-      const relTime = formatYtRelativeTime(video.published_at)
-      const fallbackTag =
-        (nonHentaiCat && nonHentaiCat !== channelName ? nonHentaiCat : '') ||
-        (video.content_type === 'amateur' ? 'Amateur' : 'HD')
-
-      return {
-        key: `ae-${video.id}`,
-        movie,
-        title: video.title,
-        thumbnail: video.thumbnail || video.poster || '',
-        fallbackThumbnail:
-          'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80',
-        duration: video.duration,
-        channelName,
-        verified: true,
-        views: video.stats?.views,
-        metaDetail: relTime || fallbackTag,
-        progress: continueProgressMap.get(movie.id),
-      }
-    })
-  }, [rotatedVideos, continueProgressMap])
-
-  const heroVideo = rotatedVideos.length > 0 ? rotatedVideos[0] : null
-  const heroMovie = heroVideo ? adultEmbedToMovie(heroVideo) : null
-
-  return (
-    <div className="yt-phub-container">
-      {!searchQuery.trim() && heroMovie && (
-        <LordPhubHero
-          movie={heroMovie}
-          badgeIcon={<Flame size={14} />}
-          badgeText={heroVideo?.studio?.name || 'PHub 1 HD'}
-          metaText={`${heroMovie.cast.slice(0, 3).join(', ')} · ${heroVideo?.duration || 'Full Scene'} · ${heroVideo?.content_type === 'amateur' ? 'Amateur' : 'Studio Scene'}`}
-          fallbackThumb={heroVideo?.thumbnail}
-          onPlay={() => onPlay(heroMovie)}
-        />
-      )}
-
-      {!searchQuery.trim() && savedMovies && savedMovies.length > 0 && (
-        <div style={{ marginBottom: 24 }}>
-          <LordRailRow
-            key="phub1-ae-my-list"
-            rail={{
-              title: 'My List',
-              items: savedMovies,
-            }}
-            onOpenDetail={onPlay}
-          />
-        </div>
-      )}
-
-      {!searchQuery.trim() && continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
-        <div style={{ marginBottom: 24 }}>
-          <ContinueWatchingRail
-            title="Continue Watching PHub 1"
-            movies={continueMovies}
-            onOpenDetail={onPlay}
-            onMarkWatched={onMarkWatched}
-            onRemoveContinue={onRemoveContinue}
-            onRemoveWatchlist={onRemoveWatchlist}
-            isAdultEmbedSection={true}
-          />
-        </div>
-      )}
-
-      <YtCategoryChipsBar
-        chips={categoryPills.map((cat) => ({
-          id: cat.slug,
-          label: cat.name,
-          active: selectedCategory === cat.slug,
-        }))}
-        onSelect={(slug) => setSelectedCategory(slug)}
-        ariaLabel="PHub 1 categories"
-        filterOpen={filtersOpen}
-        hasActiveSubFilter={orientation !== 'all' || contentType !== '' || sort !== 'popular'}
-        onToggleFilters={() => setFiltersOpen((prev) => !prev)}
-      >
-        <div className="yt-filter-group" aria-label="Audience filter">
-          <span className="yt-filter-label">Audience:</span>
-          {(['all', 'straight', 'gay', 'trans', 'bi'] as const).map((ori) => (
-            <button
-              key={ori}
-              type="button"
-              className={`yt-chip yt-chip-sm${orientation === ori ? ' is-active' : ''}`}
-              onClick={() => setOrientation(ori)}
-            >
-              {ori === 'all' ? 'All' : ori.charAt(0).toUpperCase() + ori.slice(1)}
-            </button>
-          ))}
-        </div>
-
-        <div className="yt-filter-group" aria-label="Content type filter">
-          <span className="yt-filter-label">Type:</span>
-          {(
-            [
-              ['', 'All'],
-              ['scene', 'Scenes'],
-              ['amateur', 'Amateur'],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val || 'all-type'}
-              type="button"
-              className={`yt-chip yt-chip-sm${contentType === val ? ' is-active' : ''}`}
-              onClick={() => setContentType(val)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="yt-filter-group" aria-label="Sort order">
-          <span className="yt-filter-label">Sort:</span>
-          {(
-            [
-              ['popular', 'Popular'],
-              ['newest', 'Newest'],
-              ['trending', 'Trending'],
-              ['longest', 'Longest'],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              className={`yt-chip yt-chip-sm${sort === val ? ' is-active' : ''}`}
-              onClick={() => setSort(val)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </YtCategoryChipsBar>
-
-      {loading && ytCardItems.length === 0 ? (
-        <div className="yt-home-skeleton-grid" aria-label="Loading PHub 1 catalog">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div key={`ae-skel-${i}`} className="yt-home-skeleton-card">
-              <div className="yt-home-skeleton-thumb" />
-              <div className="yt-home-skeleton-meta">
-                <div className="yt-home-skeleton-avatar" />
-                <div className="yt-home-skeleton-lines">
-                  <div className="yt-home-skeleton-line" style={{ width: '90%' }} />
-                  <div className="yt-home-skeleton-line" style={{ width: '58%' }} />
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : error && ytCardItems.length === 0 ? (
-        <div className="jav-empty">
-          <AlertCircle size={40} />
-          <p>{error}</p>
-        </div>
-      ) : ytCardItems.length === 0 ? (
-        <div className="jav-empty">
-          <Search size={40} />
-          <p>No videos found matching your current filters.</p>
         </div>
       ) : (
         <>
