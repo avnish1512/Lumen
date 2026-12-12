@@ -1,5 +1,4 @@
 import { normalizeMovie, type Movie } from './omdb'
-import { INITIAL_ADULTEMBED_VIDEOS, type AdultEmbedVideo } from './adultembed-api'
 
 export type AdultBrowseVideo = {
   id: number
@@ -63,51 +62,206 @@ export const DEFAULT_ADULT_CATEGORIES: AdultCategoryPill[] = [
   { name: 'Small Tits', slug: 'small-tits' },
 ]
 
-function convertLegacyVideo(v: AdultEmbedVideo): AdultBrowseVideo {
-  return {
-    id: v.id,
-    title: v.title,
-    description: v.description,
-    thumbnail: v.thumbnail,
-    poster: v.poster,
-    duration: v.duration,
-    duration_seconds: v.duration_seconds,
-    resolution: v.resolution,
-    orientation: v.orientation,
-    content_type: v.content_type,
-    stats: v.stats,
-    view_count: v.stats?.views,
-    categories: v.categories,
-    tags: v.tags,
-    performers: v.performers,
-    studio: v.studio,
-    published_at: v.published_at,
-    embed: v.embed,
-  }
-}
-
 export const INITIAL_ADULT_VIDEOS: AdultBrowseVideo[] = [
   {
-    id: 3579910,
-    title: 'Blacked - Tiny Beauty Can Barely Fit His Cock',
-    slug: 'blacked250113emirimomotatinybeautycanbarelyfithiscockxxx',
-    description: 'Studio feature starring Mannie Coco and Emiri Momota.',
-    thumbnail: 'https://adultembed.com/media/thumbnails/webp/pz-3579910.webp',
-    duration: '39:42',
-    duration_seconds: 2382,
+    id: 7197519,
+    title: 'Blaze and Darling',
+    description: 'Dee Williams and Blaze 4559 star in a 27-minute studio production.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7197519.webp',
+    poster: 'https://cdn.theporndb.net/scene/29/0a/c5/dce9bd9b23fc9393fd45d4fa9a80739/background/bg-water-bondage-blaze-and-darling.jpg',
+    duration: '00:26:46',
+    duration_seconds: 1606,
     orientation: 'straight',
     content_type: 'scene',
-    view_count: 14200,
-    tags: ['Blowjob', 'Big Dick', 'Deepthroat', 'Cumshot'],
-    categories: [{ name: 'Blowjob', slug: 'blowjob' }],
-    performers: [{ name: 'Mannie Coco', slug: 'mannie-coco' }],
-    studio: { name: 'Blacked', slug: 'blacked', network_name: 'Vixen Media Group' },
-    published_at: '2026-07-20T00:43:44.627422Z',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 95,
+    tags: ['BDSM', 'Big Tits', 'Blonde Hair', 'Bondage', 'Brown Hair'],
+    categories: [{ name: 'HD', slug: 'hd' }, { name: 'Long', slug: 'long' }],
+    performers: [
+      { name: 'Blaze 4559', slug: 'blaze-4559' },
+      { name: 'Dee Williams', slug: 'dee-williams' },
+    ],
+    studio: { name: 'Water Bondage', slug: 'water-bondage' },
+    published_at: '2026-11-14T00:00:00Z',
   },
-  ...INITIAL_ADULTEMBED_VIDEOS.slice(0, 11).map(convertLegacyVideo),
+  {
+    id: 7202462,
+    title: 'Rough Treatment',
+    description: 'Dolly Darkley takes center stage in a 25-minute Czech production featuring intense BDSM and anal play.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7202462.webp',
+    poster: 'https://cdn.theporndb.net/scene/72/71/05/eb3b5cb0067a270aee249d8de805218/background/bg-subspaceland-rough-treatment.jpg',
+    duration: '00:24:49',
+    duration_seconds: 1489,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 88,
+    tags: ['Anal', 'BDSM', 'Blowjob', 'Brown Hair', 'Deepthroat'],
+    categories: [{ name: 'Anal', slug: 'anal' }],
+    performers: [{ name: 'Dolly Darkley', slug: 'dolly-darkley' }],
+    studio: { name: 'Subspaceland', slug: 'subspaceland' },
+    published_at: '2026-11-16T00:00:00Z',
+  },
+  {
+    id: 7183944,
+    title: 'Babe Enjoys Fucking a Mature Lady with an Strapon',
+    description: 'Zuzie takes charge with a strap-on in a 31-minute encounter.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7183944.webp',
+    poster: 'https://cdn.theporndb.net/scene/d3/9e/82/4ab9a4e570309df757b75328ccd6d01/background/bg-mature-nl-babe-enjoys-fucking-a-mature-lady-with-an-strapon.jpg',
+    duration: '00:30:38',
+    duration_seconds: 1838,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 78,
+    tags: ['Domination', 'Femdom', 'Lesbian', 'Masturbation'],
+    categories: [{ name: 'Strapon', slug: 'strapon-russian' }],
+    performers: [{ name: 'Zuzie', slug: 'zuzie' }],
+    studio: { name: 'Mature NL', slug: 'mature-nl' },
+    published_at: '2026-11-05T00:00:00Z',
+  },
+  {
+    id: 7216074,
+    title: "Torture Galaxy - Julia's Tits In Trouble",
+    description: 'Julia Power stars in a 19-minute studio session.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7216074.webp',
+    poster: 'https://cdn.theporndb.net/scene/b2/46/68/39f919a9fc972e158415b9c2cf38dda/background/bg-toaxxx-julias-tits-in-trouble.jpg',
+    duration: '00:18:43',
+    duration_seconds: 1123,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 71,
+    tags: ['BDSM', 'Bondage', 'Fetish'],
+    categories: [{ name: 'Fetish', slug: 'tit-torture-maledom-pain-long' }],
+    performers: [{ name: 'Julia Power', slug: 'julia-power' }],
+    studio: { name: 'TOAXXX', slug: 'toaxxx' },
+    published_at: '2026-11-22T00:00:00Z',
+  },
+  {
+    id: 7187602,
+    title: 'Grow a Pair',
+    description: 'Dani Daniels anchors this 48-minute production.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7187602.webp',
+    poster: 'https://cdn.theporndb.net/scene/13/9b/2f/833b71f3fa1901aa30c2a8286aadc38/background/bg-hogtied-grow-a-pair.jpg',
+    duration: '00:47:45',
+    duration_seconds: 2865,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 65,
+    tags: ['BDSM', 'Bondage', 'Brown Hair', 'Domination'],
+    categories: [{ name: 'Bondage', slug: 'bondage-long' }, { name: 'HD', slug: 'hd' }],
+    performers: [{ name: 'Dani Daniels', slug: 'dani-daniels' }],
+    studio: { name: 'Hogtied', slug: 'hogtied' },
+    published_at: '2026-11-07T00:00:00Z',
+  },
+  {
+    id: 7190500,
+    title: 'Tokyo Bondage - Alda Mcewen And Mina Salome Two Nurses In Distress Part 2',
+    description: 'Alda Mcewen and Mina Salome in a 20-minute Japanese production.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7190500.webp',
+    poster: 'https://cdn.theporndb.net/scene/8b/dd/a9/af727ae6570c89e13a7b289da4c5764/background/bg-hollyrope-alda-mcewen-and-mina-salome-two-nurses-in-distress-part-2.jpg',
+    duration: '00:19:38',
+    duration_seconds: 1178,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 58,
+    tags: ['Bondage', 'Gags', 'Ropebondage'],
+    categories: [{ name: 'Japanese', slug: 'japanese-bondage-long-hd' }],
+    performers: [
+      { name: 'Alda Mcewen', slug: 'alda-mcewen' },
+      { name: 'Mina Salome', slug: 'mina-salome' },
+    ],
+    studio: { name: 'HollyRope', slug: 'hollyrope' },
+    published_at: '2026-11-09T00:00:00Z',
+  },
+  {
+    id: 7222026,
+    title: 'INFERNAL RESTRAINTS - Rivalry',
+    description: 'Luna Rival stars in a 46-minute Inferno studio production.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7222026.webp',
+    poster: 'https://cdn.theporndb.net/scene/df/28/81/512d3c37bca5c034d5f9fa3b40fac08/background/bg-infernal-restraints-rivalry.webp',
+    duration: '00:45:46',
+    duration_seconds: 2746,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 41,
+    tags: ['Ass Fetish', 'BDSM', 'Bondage'],
+    categories: [{ name: 'HD', slug: 'hd' }],
+    performers: [{ name: 'Luna Rival', slug: 'luna-rival' }],
+    studio: { name: 'Infernal Restraints', slug: 'infernal-restraints' },
+    published_at: '2026-11-25T00:00:00Z',
+  },
+  {
+    id: 7187681,
+    title: 'Cute 20 Yr Old Girl Next Door, Bound with Legs Up & Spread',
+    description: 'Hope Howell stars in this 14-minute studio encounter.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7187681.webp',
+    poster: 'https://cdn.theporndb.net/scene/10/0d/20/a3945b5fc8391c8e3bd880610c11079/background/bg-hogtied-cute-20-yr-old-girl-next-door-bound-with-legs-up-spread-foot-torment-caning-finger-ban.jpg',
+    duration: '00:13:34',
+    duration_seconds: 814,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 40,
+    tags: ['BDSM', 'Bondage', 'Brown Hair', 'Curvy'],
+    categories: [{ name: 'Bondage', slug: 'bondage' }, { name: 'HD', slug: 'hd' }],
+    performers: [{ name: 'Hope Howell', slug: 'hope-howell' }],
+    studio: { name: 'Hogtied', slug: 'hogtied' },
+    published_at: '2026-11-07T00:00:00Z',
+  },
+  {
+    id: 7194583,
+    title: 'Bad Girl Self Punishment',
+    description: 'Jade Margot in a solo session.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7194583.webp',
+    poster: 'https://cdn.theporndb.net/scene/c8/a6/71/630fdb4f31ee6e9f942801e0af3604c/background/bg-manyvids-jade-margot-bad-girl-self-punishment.jpg',
+    duration: '00:02:02',
+    duration_seconds: 122,
+    orientation: 'straight',
+    content_type: 'amateur',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 36,
+    tags: ['Fingering', 'Foot Fetish', 'Solo'],
+    categories: [{ name: 'Amateur', slug: 'amateur' }],
+    performers: [{ name: 'Jade Margot', slug: 'jade-margot' }],
+    studio: { name: 'Manyvids: Jade Margot', slug: 'manyvids-jade-margot' },
+    published_at: '2026-11-12T00:00:00Z',
+  },
+  {
+    id: 7222004,
+    title: 'Human Ashtrays In The Wild',
+    description: 'Mistress Tess studio release.',
+    thumbnail: 'https://pornalizer.app/media/thumbnails/webp/pz-7222004.webp',
+    poster: 'https://cdn.theporndb.net/scene/33/d4/8a/0036ea6444ed03b953746f971218056/background/bg-i-want-clips-mistress-tess-human-ashtrays-in-the-wild-stripped-naked-used-outside-these-two-dir.jpg',
+    duration: '00:12:21',
+    duration_seconds: 741,
+    orientation: 'straight',
+    content_type: 'scene',
+    primary_source_type: 'direct',
+    available_hosts: ['Direct CDN'],
+    view_count: 34,
+    tags: ['Domination', 'Femdom'],
+    categories: [{ name: 'Lesbian', slug: 'lesbian-long' }],
+    performers: [{ name: 'Mistress Tess', slug: 'mistress-tess' }],
+    studio: { name: 'I Want Clips: Mistress Tess', slug: 'i-want-clips-mistress-tess' },
+    published_at: '2026-11-25T00:00:00Z',
+  },
 ]
 
-const STORAGE_PREFIX = 'lumen.adult.cache.v1.'
+const STORAGE_PREFIX = 'lumen.adult.cache.v2.'
 const MEMORY_TTL_MS = 15 * 60 * 1000
 const STORAGE_TTL_MS = 2 * 60 * 60 * 1000
 
@@ -303,6 +457,8 @@ export async function fetchAdultCatalog(query: AdultQuery = {}): Promise<AdultCa
       params.set('page', String(page))
       params.set('page_size', String(perPage))
       params.set('sort', query.sort || 'popular')
+      // Prefer Direct CDN MP4 videos so playback works cleanly without third-party Doodstream/Playmogo blocks
+      params.set('source_type', 'direct')
       if (query.query?.trim()) params.set('search', query.query.trim())
     }
 
@@ -322,19 +478,32 @@ export async function fetchAdultCatalog(query: AdultQuery = {}): Promise<AdultCa
     }
 
     try {
-      const res = await fetch(`/api/adult?${params.toString()}`, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      })
-      if (!res.ok) throw new Error(`Adult API HTTP ${res.status}`)
-      const data = (await res.json()) as {
-        results?: AdultBrowseVideo[]
-        count?: number
-        total?: number
-        pages?: number
-        page?: number
+      const fetchJson = async (searchParams: URLSearchParams) => {
+        const res = await fetch(`/api/adult?${searchParams.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        })
+        if (!res.ok) throw new Error(`Adult API HTTP ${res.status}`)
+        return (await res.json()) as {
+          results?: AdultBrowseVideo[]
+          count?: number
+          total?: number
+          pages?: number
+          page?: number
+        }
       }
-      const list = Array.isArray(data.results) ? data.results : []
+
+      let data = await fetchJson(params)
+      let list = Array.isArray(data.results) ? data.results : []
+
+      // If a narrow search or category has 0 Direct CDN entries, retry once without source_type
+      if (list.length === 0 && params.has('source_type') && (query.query?.trim() || query.categories?.trim())) {
+        const fallbackParams = new URLSearchParams(params)
+        fallbackParams.delete('source_type')
+        data = await fetchJson(fallbackParams)
+        list = Array.isArray(data.results) ? data.results : []
+      }
+
       const total = data.total ?? data.count ?? list.length
       const pages = data.pages ?? Math.max(1, Math.ceil(total / perPage))
       const normalized: AdultCatalogResult = {
@@ -460,6 +629,21 @@ export async function fetchAdultRelated(
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 3500)
   try {
+    // Prefer Direct CDN MP4 videos so Watch Page "More Videos" cards play natively without third-party blocks
+    const browseRes = await fetch(
+      `/api/adult?action=browse&source_type=direct&orientation=all&sort=popular&page_size=${limit + 2}`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+    if (browseRes.ok) {
+      const browseData = (await browseRes.json()) as { results?: AdultBrowseVideo[] }
+      const browseList = Array.isArray(browseData?.results)
+        ? browseData.results.filter((v) => String(v.id) !== cleanId)
+        : []
+      if (browseList.length > 0) {
+        return browseList.slice(0, limit)
+      }
+    }
+
     const res = await fetch(
       `/api/adult?action=related&id=${encodeURIComponent(cleanId)}&limit=${limit}`,
       { signal: controller.signal, headers: { Accept: 'application/json' } },

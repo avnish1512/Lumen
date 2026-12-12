@@ -123,7 +123,7 @@ describe('Adult section API core, signed embeds, and strict isolation', () => {
 
   it('strictly isolates Adult section items from TMDB titles and other Lord tabs', () => {
     const adultMovie = adultVideoToMovie(INITIAL_ADULT_VIDEOS[0])
-    expect(adultMovie.id).toBe('adult-3579910')
+    expect(adultMovie.id).toBe('adult-7197519')
     expect(adultMovie.label).toBe('Adult')
     expect(isAdultSectionMovie(adultMovie)).toBe(true)
     expect(isLordAdultMovie(adultMovie)).toBe(true)
@@ -131,7 +131,7 @@ describe('Adult section API core, signed embeds, and strict isolation', () => {
     expect(isPhubMovie(adultMovie)).toBe(false)
     expect(isHentaiMovie(adultMovie)).toBe(false)
     expect(buildStreamUrl(adultMovie, 'adult')).toBe(
-      'https://adultembed.com/player/embed/3579910/',
+      'https://adultembed.com/player/embed/7197519/',
     )
 
     const pollutedMainstream = sanitizeMovieEmbed(

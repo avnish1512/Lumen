@@ -10168,6 +10168,9 @@ function WatchScreen({
   const [resolvedAdultEmbedUrl, setResolvedAdultEmbedUrl] = useState<string | undefined>(undefined)
   const [adultSectionHost, setAdultSectionHost] = useState<'auto' | 'pornalizer.app' | 'adultembed.com'>('auto')
   const [resolvedAdultSectionUrl, setResolvedAdultSectionUrl] = useState<string | undefined>(undefined)
+  const [adultSectionResolving, setAdultSectionResolving] = useState<boolean>(isAdultSectionVideo)
+  const [adultSectionPreferEmbed, setAdultSectionPreferEmbed] = useState<boolean>(false)
+  const [adultSectionFallbackEmbedUrl, setAdultSectionFallbackEmbedUrl] = useState<string | undefined>(undefined)
   const [phub4Resolved, setPhub4Resolved] = useState<Phub4ResolvedPlayerResult | null>(null)
   const [phub4SelectedQuality, setPhub4SelectedQuality] = useState<string>('')
   const [phub4Resolving, setPhub4Resolving] = useState<boolean>(false)
@@ -10179,32 +10182,51 @@ function WatchScreen({
     setResolvedAdultEmbedUrl(undefined)
     setAdultSectionHost('auto')
     setResolvedAdultSectionUrl(undefined)
+    setAdultSectionPreferEmbed(false)
+    setAdultSectionFallbackEmbedUrl(undefined)
+    setAdultSectionResolving(isAdultSectionVideo)
     setPhub4Resolved(null)
     setPhub4SelectedQuality('')
     setPhub4PreferEmbed(false)
     setPhub4Resolving(isPhub4Video)
-  }, [movie.id, isPhub4Video])
+  }, [movie.id, isPhub4Video, isAdultSectionVideo])
 
   useEffect(() => {
     if (!isAdultSectionVideo) {
       setResolvedAdultSectionUrl(undefined)
+      setAdultSectionFallbackEmbedUrl(undefined)
+      setAdultSectionResolving(false)
       return
     }
     const cleanId = (movie.hentaiSlug || movie.id).replace(/^adult-/, '').trim()
     if (adultSectionHost !== 'auto') {
-      setResolvedAdultSectionUrl(`https://${adultSectionHost}/player/embed/${encodeURIComponent(cleanId)}/`)
+      const hostEmbed = `https://${adultSectionHost}/player/embed/${encodeURIComponent(cleanId)}/`
+      setResolvedAdultSectionUrl(hostEmbed)
+      setAdultSectionFallbackEmbedUrl(hostEmbed)
+      setAdultSectionResolving(false)
       return
     }
     let active = true
+    setAdultSectionResolving(true)
     const controller = new AbortController()
-    void fetchAdultResolvedPlayer(cleanId, controller.signal).then((resolved) => {
-      if (!active || !resolved) return
-      if (resolved.directVideoUrl) {
-        setResolvedAdultSectionUrl(resolved.directVideoUrl)
-      } else if (resolved.signedPlayerUrl || resolved.embedUrl) {
-        setResolvedAdultSectionUrl(resolved.signedPlayerUrl || resolved.embedUrl)
-      }
-    })
+    void fetchAdultResolvedPlayer(cleanId, controller.signal)
+      .then((resolved) => {
+        if (!active || !resolved) return
+        const embedCandidate = resolved.signedPlayerUrl || resolved.embedUrl
+        if (embedCandidate) {
+          setAdultSectionFallbackEmbedUrl(embedCandidate)
+        }
+        if (resolved.directVideoUrl) {
+          setResolvedAdultSectionUrl(resolved.directVideoUrl)
+        } else if (embedCandidate) {
+          setResolvedAdultSectionUrl(embedCandidate)
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAdultSectionResolving(false)
+        }
+      })
     return () => {
       active = false
       controller.abort()
@@ -10680,14 +10702,16 @@ function WatchScreen({
       embedUrl: isPhubVideo
         ? (resolvedPhubEmbed || movie.embedUrl)
         : isAdultSectionVideo
-          ? (resolvedAdultSectionUrl || movie.embedUrl)
+          ? (adultSectionPreferEmbed
+              ? (adultSectionFallbackEmbedUrl || movie.embedUrl)
+              : (resolvedAdultSectionUrl || (adultSectionResolving ? undefined : movie.embedUrl)))
           : isAdultEmbedVideo
             ? (resolvedAdultEmbedUrl || movie.embedUrl)
             : isPhub4Video
               ? (selectedPhub4StreamUrl || (phub4Resolving ? undefined : movie.embedUrl))
               : (isJavVideo || isHentai ? movie.embedUrl : undefined),
     }),
-    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultSectionUrl, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultSectionVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
+    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultSectionUrl, adultSectionPreferEmbed, adultSectionFallbackEmbedUrl, adultSectionResolving, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultSectionVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
   )
 
   // Playback position resume & sync
@@ -11770,7 +11794,7 @@ function WatchScreen({
             </div>
           )}
         </div>
-      ) : isPhub4Video && phub4Resolving ? (
+      ) : (isPhub4Video && phub4Resolving) || (isAdultSectionVideo && adultSectionResolving) ? (
         <div
           className="stream-placeholder"
           style={{
@@ -11815,6 +11839,8 @@ function WatchScreen({
           onError={() => {
             if (isPhub4Video && !phub4PreferEmbed) {
               setPhub4PreferEmbed(true)
+            } else if (isAdultSectionVideo && !adultSectionPreferEmbed) {
+              setAdultSectionPreferEmbed(true)
             }
           }}
         />

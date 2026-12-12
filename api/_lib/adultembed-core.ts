@@ -270,9 +270,9 @@ export async function resolveAdultEmbedPlayer(
   rawId: string,
   timeoutMs = 4200,
 ): Promise<AdultEmbedResolvedPlayer> {
-  const cleanId = rawId.replace(/^ae-/, '').trim()
+  const cleanId = rawId.replace(/^adult-|^ae-/, '').trim()
   const primary = await inspectAndResolveEmbedHost('pornalizer.app', cleanId, timeoutMs)
-  if (primary.healthy && (primary.directVideoUrl || primary.upstreamUrl)) {
+  if (primary.healthy && primary.directVideoUrl) {
     return {
       ok: true,
       videoId: cleanId,
@@ -285,7 +285,7 @@ export async function resolveAdultEmbedPlayer(
   }
 
   const mirror = await inspectAndResolveEmbedHost('adultembed.com', cleanId, timeoutMs)
-  if (mirror.healthy) {
+  if (mirror.healthy && (mirror.directVideoUrl || !primary.healthy)) {
     return {
       ok: true,
       videoId: cleanId,
@@ -294,6 +294,18 @@ export async function resolveAdultEmbedPlayer(
       directVideoUrl: mirror.directVideoUrl,
       upstreamUrl: mirror.upstreamUrl,
       activeHost: 'adultembed.com',
+    }
+  }
+
+  if (primary.healthy && primary.upstreamUrl) {
+    return {
+      ok: true,
+      videoId: cleanId,
+      embedUrl: primary.embedUrl,
+      fallbackEmbedUrl: `https://adultembed.com/player/embed/${encodeURIComponent(cleanId)}/`,
+      directVideoUrl: primary.directVideoUrl,
+      upstreamUrl: primary.upstreamUrl,
+      activeHost: 'pornalizer.app',
     }
   }
 
