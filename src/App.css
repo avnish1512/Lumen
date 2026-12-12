@@ -15657,15 +15657,17 @@ body:has(.add-profile-screen),
 }
 
 .anime-inline-servers {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: auto;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .anime-inline-servers .server-option {
-  width: auto;
-  min-width: 160px;
+  width: 100%;
+  min-width: 0;
 }
 
 .anime-details-block {
@@ -16205,13 +16207,76 @@ body:has(.add-profile-screen),
    ========================================================================== */
 .watch-server-grid,
 .watch-screen .server-selector {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: minmax(44px, auto);
+  align-items: stretch;
   gap: 8px;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
+}
+
+@media (min-width: 900px) {
+  .watch-server-grid .server-option-wrapper,
+  .watch-screen .server-option-wrapper,
+  .anime-server-row .anime-inline-servers .server-option-wrapper {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  .watch-server-grid .server-option-wrapper .server-option,
+  .watch-screen .server-option-wrapper .server-option,
+  .anime-server-row .anime-inline-servers .server-option-wrapper .server-option {
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    min-height: 44px;
+    padding: 0 8px 0 10px;
+    gap: 7px;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .watch-server-grid .server-option-wrapper .provider-logo,
+  .watch-screen .server-option-wrapper .provider-logo,
+  .anime-server-row .anime-inline-servers .server-option-wrapper .provider-logo {
+    flex: 0 0 auto;
+    min-width: 24px;
+    padding: 2px 5px;
+    font-size: 11px;
+  }
+
+  .watch-server-grid .server-option-wrapper .provider-name,
+  .watch-screen .server-option-wrapper .provider-name,
+  .anime-server-row .anime-inline-servers .server-option-wrapper .provider-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    font-size: 12.5px;
+  }
+
+  .watch-server-grid .server-option-wrapper .server-star-btn,
+  .watch-server-grid .server-option-wrapper .server-disable-btn,
+  .watch-screen .server-option-wrapper .server-star-btn,
+  .watch-screen .server-option-wrapper .server-disable-btn,
+  .anime-server-row .anime-inline-servers .server-star-btn,
+  .anime-server-row .anime-inline-servers .server-disable-btn {
+    flex: 0 0 auto;
+    height: 100%;
+    padding: 0 6px;
+  }
 }
 
 @media (max-width: 899px) {
