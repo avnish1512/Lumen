@@ -79,12 +79,6 @@ const MOVIE_SERVERS: ServerOption[] = [
     recommended: true,
   },
   {
-    id: 'vidking',
-    name: 'Vidking',
-    badge: 'Fast HD',
-    description: 'Cloudflare-protected HD stream with multi-audio & subs',
-  },
-  {
     id: 'rivestream',
     name: 'Rivestream',
     badge: 'Multi-CDN',

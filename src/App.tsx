@@ -787,7 +787,6 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'yenime' ||
     value === 'vidsync' ||
     value === 'multiembed-vip' ||
-    value === 'vidking' ||
     value === 'clickhost' ||
     value === 'megaplay' ||
     value === 'megabuzz' ||

@@ -28,7 +28,6 @@ export type StreamProvider =
   | 'rivestream'
   | 'vidsync'
   | 'multiembed-vip'
-  | 'vidking'
   | 'clickhost'
   | 'megaplay'
   | 'megabuzz'
@@ -61,7 +60,6 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'yenime' ||
     value === 'vidsync' ||
     value === 'multiembed-vip' ||
-    value === 'vidking' ||
     value === 'clickhost' ||
     value === 'megaplay' ||
     value === 'megabuzz' ||
@@ -254,12 +252,6 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'NHD Stream',
     logo: 'NHD',
     description: 'Ad-Free · Movies, TV & Anime',
-  },
-  {
-    id: 'vidking',
-    name: 'Vidking',
-    logo: 'VK',
-    description: 'HLS player · TMDB',
   },
   {
     id: 'yenime',
@@ -1422,24 +1414,6 @@ export function buildStreamUrl(
 
   if (provider === 'vidsync') {
     return buildVidsyncUrl(movie)
-  }
-
-  if (!movie.tmdbId) {
-    return buildRivestreamUrl(movie)
-  }
-
-  if (provider === 'vidking') {
-    // Vidking uses the TMDB id (resolved via the TMDB proxy) for both movies
-    // and series. Anime that matches a TMDB tv/movie entry plays here too.
-    const color = 'e50914'
-
-    if (movie.tmdbType === 'tv') {
-      const season = movie.streamSeason ?? 1
-      const episode = movie.streamEpisode ?? 1
-      return `https://www.vidking.net/embed/tv/${movie.tmdbId}/${season}/${episode}?color=${color}&autoPlay=true&nextEpisode=true&episodeSelector=true`
-    }
-
-    return `https://www.vidking.net/embed/movie/${movie.tmdbId}?color=${color}&autoPlay=true`
   }
 
   return buildRivestreamUrl(movie)

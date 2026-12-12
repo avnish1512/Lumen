@@ -29,7 +29,7 @@ import {
   buildMovieDownloaderUrl,
   openInSiteDownload,
 } from './downloads'
-import { buildStreamUrl, type StreamProvider, isStreamProvider } from './tmdb'
+import { buildStreamUrl, defaultStreamProvider, type StreamProvider, isStreamProvider } from './tmdb'
 import type { Movie } from './omdb'
 import { normalizeMovie } from './omdb'
 
@@ -76,9 +76,9 @@ function getStreamEmbedUrlForItem(item: DownloadItem): string {
     return item.directUrl
   }
   const movie = downloadItemToMovie(item)
-  const provider = item.server && isStreamProvider(item.server) ? (item.server as StreamProvider) : 'vidking'
+  const provider = item.server && isStreamProvider(item.server) ? (item.server as StreamProvider) : defaultStreamProvider
   const url = buildStreamUrl(movie, provider)
-  return url || `https://www.vidking.net/embed/movie/${movie.tmdbId || item.id}?color=e50914&autoPlay=true`
+  return url || `https://www.rivestream.app/embed?type=${movie.tmdbType === 'tv' ? 'tv' : 'movie'}&id=${encodeURIComponent(String(movie.tmdbId || item.id))}`
 }
 
 export function DownloadsScreen({
