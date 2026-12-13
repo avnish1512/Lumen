@@ -1248,6 +1248,72 @@ button {
   background: #102030;
 }
 
+.server-option-wrapper.is-dragging,
+.admin-server-item.is-dragging {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+.server-option-wrapper.is-drag-over,
+.admin-server-item.is-drag-over {
+  border-color: #47a8ff;
+  box-shadow: 0 0 0 2px rgba(71, 168, 255, 0.4);
+  background: rgba(71, 168, 255, 0.12);
+}
+
+.server-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0 2px 0 6px;
+  color: rgba(255, 255, 255, 0.38);
+  cursor: grab;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.server-drag-handle:hover,
+.server-drag-handle:focus-visible {
+  color: #47a8ff;
+  outline: none;
+}
+
+.server-drag-handle:active,
+.admin-server-drag-handle:active {
+  cursor: grabbing;
+}
+
+.server-option-wrapper .server-drag-handle + .server-option {
+  padding-left: 4px !important;
+}
+
+.admin-servers-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-server-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.42);
+  cursor: grab;
+  padding: 4px 2px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.admin-server-drag-handle:hover,
+.admin-server-drag-handle:focus-visible {
+  color: #47a8ff;
+  outline: none;
+}
+
 .watch-server-rename-form {
   display: flex;
   align-items: center;

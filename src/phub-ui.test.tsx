@@ -123,7 +123,7 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
 
   it('allows changing and resetting server names inside Account Manage Streaming Servers list', () => {
     const onRenameServer = vi.fn()
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <LoginScreen
         currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
         onLogin={vi.fn()}
@@ -176,6 +176,7 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     fireEvent.click(screen.getByRole('button', { name: 'Change server name for Adult VIP' }))
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
     expect(onRenameServer).toHaveBeenCalledWith('phub4', '')
+    unmount()
   })
 
   it('allows changing and resetting server names directly from WatchScreen server selector', () => {
@@ -206,7 +207,7 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
       ratings: [],
     }
 
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <WatchScreen
         movie={movie}
         relatedMovies={[]}
@@ -267,5 +268,136 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     fireEvent.click(screen.getAllByRole('button', { name: 'Change server name for Binge 4K' })[0])
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
     expect(onRenameServer).toHaveBeenCalledWith('bingeapi', '')
+    unmount()
+  })
+
+  it('allows admin drag-and-drop server reordering on WatchScreen and Account Manage Streaming Servers', () => {
+    const onReorderServers = vi.fn()
+    const onResetServerOrder = vi.fn()
+    const movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie' as const,
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Mind-bending thriller',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+
+    const { rerender, unmount } = render(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+        serverNames={{}}
+        serverOrder={[]}
+        onReorderServers={onReorderServers}
+      />,
+    )
+
+    const sourceRadio = screen.getAllByRole('radio', { name: 'VidSrc.sh' })[0]
+    const targetRadio = screen.getAllByRole('radio', { name: 'BingeAPI' })[0]
+    const sourceCard = sourceRadio.closest('.server-option-wrapper') as HTMLElement
+    const targetCard = targetRadio.closest('.server-option-wrapper') as HTMLElement
+
+    fireEvent.dragStart(sourceCard)
+    fireEvent.dragOver(targetCard)
+    fireEvent.drop(targetCard)
+    expect(onReorderServers).toHaveBeenCalledWith('vidsrcsh', 'bingeapi')
+
+    rerender(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+        serverNames={{}}
+        serverOrder={['vidsrcsh', 'bingeapi']}
+        onReorderServers={onReorderServers}
+      />,
+    )
+
+    const watchRadios = screen.getAllByRole('radio')
+    expect(watchRadios[0]).toHaveAttribute('aria-label', 'VidSrc.sh')
+    expect(watchRadios[1]).toHaveAttribute('aria-label', 'BingeAPI')
+    unmount()
+
+    const accountRender = render(
+      <LoginScreen
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        onLogin={vi.fn()}
+        onLogout={vi.fn()}
+        onBack={vi.fn()}
+        onSwitchProfile={vi.fn()}
+        profiles={[{ name: 'Admin', avatarColor: 'red' }]}
+        designMode="apple"
+        disabledServers={[]}
+        onToggleDisableServer={vi.fn()}
+        serverNames={{}}
+        onRenameServer={vi.fn()}
+        serverOrder={['vidsrcsh', 'bingeapi']}
+        onReorderServers={onReorderServers}
+        onResetServerOrder={onResetServerOrder}
+      />,
+    )
+
+    fireEvent.click(accountRender.getByRole('button', { name: 'Security' }))
+    fireEvent.click(accountRender.getByRole('button', { name: /Manage Streaming Servers/i }))
+
+    const cinesrcRow = accountRender.getByText('CineSrc').closest('.admin-server-item') as HTMLElement
+    const vidsrcRow = accountRender.getByText('VidSrc.sh').closest('.admin-server-item') as HTMLElement
+
+    fireEvent.dragStart(cinesrcRow)
+    fireEvent.dragOver(vidsrcRow)
+    fireEvent.drop(vidsrcRow)
+    expect(onReorderServers).toHaveBeenCalledWith('cinesrc', 'vidsrcsh')
+
+    fireEvent.click(accountRender.getByRole('button', { name: 'Reset Order' }))
+    expect(onResetServerOrder).toHaveBeenCalled()
   })
 })

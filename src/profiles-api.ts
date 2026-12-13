@@ -8,6 +8,7 @@ export type RemoteProfile = {
   starredServer?: string
   disabledServers?: string[]
   serverNames?: Record<string, string>
+  serverOrder?: string[]
 }
 
 export async function fetchAccountProfiles(

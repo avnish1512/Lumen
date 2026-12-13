@@ -1,10 +1,15 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { streamProviderOptions, type StreamProvider } from './tmdb'
 import {
+  getOrderedServerOptions,
   getServerDisplayName,
   readServerNames,
+  readServerOrder,
+  reorderServerIds,
   sanitizeServerNames,
+  sanitizeServerOrder,
   saveServerNames,
+  saveServerOrder,
 } from './App'
 
 describe('Admin Server Disabling feature', () => {
@@ -140,5 +145,40 @@ describe('Admin Server Disabling feature', () => {
 
     saveServerNames({})
     expect(readServerNames()).toEqual({})
+  })
+
+  it('sanitizes, persists, reorders, and applies custom server positions', () => {
+    expect(readServerOrder()).toEqual([])
+    expect(sanitizeServerOrder(['  cinesrc ', '', 'cinesrc', 'vidcore', null])).toEqual([
+      'cinesrc',
+      'vidcore',
+    ])
+
+    saveServerOrder(['vidsrcsh', 'cinesrc'])
+    expect(readServerOrder()).toEqual(['vidsrcsh', 'cinesrc'])
+
+    const sampleOptions = [
+      { id: 'bingeapi', name: 'BingeAPI' },
+      { id: 'vidsrcsh', name: 'VidSrc.sh' },
+      { id: 'cinesrc', name: 'CineSrc' },
+      { id: 'vidcore', name: 'VidCore' },
+    ]
+    expect(getOrderedServerOptions(sampleOptions, ['cinesrc', 'vidsrcsh']).map((o) => o.id)).toEqual([
+      'cinesrc',
+      'vidsrcsh',
+      'bingeapi',
+      'vidcore',
+    ])
+
+    const moved = reorderServerIds(
+      sampleOptions.map((o) => o.id),
+      [],
+      'cinesrc',
+      'bingeapi',
+    )
+    expect(moved).toEqual(['cinesrc', 'bingeapi', 'vidsrcsh', 'vidcore'])
+
+    saveServerOrder([])
+    expect(readServerOrder()).toEqual([])
   })
 })

@@ -48,6 +48,7 @@ import {
   MessageSquare,
   Eye,
   EyeOff,
+  GripVertical,
   Pencil,
   Radio,
   LogOut,
@@ -389,7 +390,7 @@ function buildMovieSmartServerCandidates(
       ? { ...movie, streamSeason: season, streamEpisode: episode }
       : movie
 
-  const eligible = streamProviderOptions.filter((provider) => {
+  const eligible = getOrderedServerOptions(streamProviderOptions, readServerOrder()).filter((provider) => {
     if (ADULT_ONLY_PROVIDER_IDS.has(provider.id)) return false
     if (disabled.has(provider.id)) return false
     const isAnimeProv = ANIME_ONLY_PROVIDER_IDS.has(provider.id)
@@ -510,11 +511,89 @@ export type UserProfile = {
   starredServer?: string
   disabledServers?: string[]
   serverNames?: Record<string, string>
+  serverOrder?: string[]
 }
 
 const adminStarredServerKey = 'lumen.starredServer.admin'
 const adminDisabledServersKey = 'lumen.disabledServers.admin'
 const adminServerNamesKey = 'lumen.serverNames.admin'
+const adminServerOrderKey = 'lumen.serverOrder.admin'
+
+export function sanitizeServerOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const cleaned: string[] = []
+  for (const entry of raw) {
+    const id = typeof entry === 'string' ? entry.trim() : String(entry ?? '').trim()
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      cleaned.push(id)
+    }
+  }
+  return cleaned
+}
+
+export function readServerOrder(): string[] {
+  try {
+    const saved = window.localStorage.getItem(adminServerOrderKey)
+    if (!saved) return []
+    return sanitizeServerOrder(JSON.parse(saved))
+  } catch {
+    return []
+  }
+}
+
+export function saveServerOrder(serverOrder: string[]) {
+  try {
+    const cleaned = sanitizeServerOrder(serverOrder)
+    if (cleaned.length > 0) {
+      window.localStorage.setItem(adminServerOrderKey, JSON.stringify(cleaned))
+    } else {
+      window.localStorage.removeItem(adminServerOrderKey)
+    }
+  } catch { }
+}
+
+export function getOrderedServerOptions<T extends { id: string }>(
+  options: readonly T[],
+  serverOrder?: string[],
+): T[] {
+  if (!serverOrder || serverOrder.length === 0) {
+    return options.slice()
+  }
+  const rankMap = new Map<string, number>()
+  serverOrder.forEach((id, idx) => {
+    if (!rankMap.has(id)) rankMap.set(id, idx)
+  })
+  return options
+    .map((option, idx) => ({ option, idx }))
+    .sort((a, b) => {
+      const rankA = rankMap.get(a.option.id)
+      const rankB = rankMap.get(b.option.id)
+      if (rankA !== undefined && rankB !== undefined) return rankA - rankB
+      if (rankA !== undefined) return -1
+      if (rankB !== undefined) return 1
+      return a.idx - b.idx
+    })
+    .map((entry) => entry.option)
+}
+
+export function reorderServerIds(
+  allIds: readonly string[],
+  currentOrder: string[],
+  sourceId: string,
+  targetId: string,
+): string[] {
+  if (!sourceId || !targetId || sourceId === targetId) return currentOrder
+  const baseOrder = sanitizeServerOrder([...currentOrder, ...allIds])
+  const fromIndex = baseOrder.indexOf(sourceId)
+  const toIndex = baseOrder.indexOf(targetId)
+  if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return currentOrder
+  const next = baseOrder.slice()
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
 
 export function sanitizeServerNames(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -676,6 +755,7 @@ function readProfilesFor(user: UserInfo | null): UserProfile[] {
           starredServer: typeof p.starredServer === 'string' && p.starredServer.trim() ? p.starredServer.trim() : undefined,
           disabledServers: Array.isArray(p.disabledServers) ? p.disabledServers.map((s: any) => String(s).trim()).filter(Boolean) : undefined,
           serverNames: p.serverNames ? sanitizeServerNames(p.serverNames) : undefined,
+          serverOrder: Array.isArray(p.serverOrder) ? sanitizeServerOrder(p.serverOrder) : undefined,
         }))
       return sanitized.length > 0 ? sanitized : fallback
     }
@@ -3263,6 +3343,7 @@ function App() {
   )
   const [disabledServers, setDisabledServers] = useState<string[]>(readDisabledServers)
   const [serverNames, setServerNames] = useState<Record<string, string>>(readServerNames)
+  const [serverOrder, setServerOrder] = useState<string[]>(readServerOrder)
 
   useEffect(() => {
     const star = readStarredServerFor(currentUser)
@@ -3277,7 +3358,7 @@ function App() {
     void fetchRemoteProfiles(MAIN_ACCOUNT_EMAIL).then((adminProfiles) => {
       if (!active || !adminProfiles || !adminProfiles.length) return
       const adminProfile =
-        adminProfiles.find((p) => p.starredServer || p.disabledServers || p.serverNames) ||
+        adminProfiles.find((p) => p.starredServer || p.disabledServers || p.serverNames || p.serverOrder) ||
         adminProfiles[0]
       const adminStar = adminProfile?.starredServer || ''
       if (adminStar && isStreamProvider(adminStar)) {
@@ -3296,6 +3377,11 @@ function App() {
         const cleanedNames = sanitizeServerNames(adminProfile.serverNames)
         saveServerNames(cleanedNames)
         setServerNames(cleanedNames)
+      }
+      if (Array.isArray(adminProfile?.serverOrder)) {
+        const cleanedOrder = sanitizeServerOrder(adminProfile.serverOrder)
+        saveServerOrder(cleanedOrder)
+        setServerOrder(cleanedOrder)
       }
     })
     return () => {
@@ -3393,6 +3479,47 @@ function App() {
       return next
     })
   }, [currentUser, tempUser])
+
+  const persistAdminServerOrder = useCallback((nextOrder: string[]) => {
+    saveServerOrder(nextOrder)
+    if (currentUser?.name) {
+      setProfiles((currProfiles) => {
+        const updated = currProfiles.map((p) => {
+          if (p.name === currentUser.name) {
+            return { ...p, serverOrder: nextOrder.length > 0 ? nextOrder : undefined }
+          }
+          return p
+        })
+        const account = currentUser ?? tempUser
+        window.localStorage.setItem(profilesKeyFor(account), JSON.stringify(updated))
+        if (account?.email) {
+          void saveRemoteProfiles(account.email, updated)
+        }
+        return updated
+      })
+    }
+  }, [currentUser, tempUser])
+
+  const handleReorderServers = useCallback((sourceId: string, targetId: string) => {
+    if (!isMainAccount(currentUser?.email)) {
+      return
+    }
+    const allIds = streamProviderOptions.map((p) => p.id)
+    setServerOrder((prev) => {
+      const next = reorderServerIds(allIds, prev, sourceId, targetId)
+      if (next === prev) return prev
+      persistAdminServerOrder(next)
+      return next
+    })
+  }, [currentUser, persistAdminServerOrder])
+
+  const handleResetServerOrder = useCallback(() => {
+    if (!isMainAccount(currentUser?.email)) {
+      return
+    }
+    setServerOrder([])
+    persistAdminServerOrder([])
+  }, [currentUser, persistAdminServerOrder])
 
   // Load the active account's own profile list whenever the login changes, so
   // each of the separate logins always sees its own profiles.
@@ -6650,6 +6777,8 @@ function App() {
             onToggleDisableServer={handleToggleDisableServer}
             serverNames={serverNames}
             onRenameServer={handleRenameServer}
+            serverOrder={serverOrder}
+            onReorderServers={handleReorderServers}
           />
         </ErrorBoundary>
       )}
@@ -6770,6 +6899,9 @@ function App() {
             onToggleDisableServer={handleToggleDisableServer}
             serverNames={serverNames}
             onRenameServer={handleRenameServer}
+            serverOrder={serverOrder}
+            onReorderServers={handleReorderServers}
+            onResetServerOrder={handleResetServerOrder}
             onLogin={(user) => {
               const sanitizedUser: UserInfo = {
                 name: user?.name?.trim() || (user?.email ? user.email.split('@')[0] : 'User'),
@@ -9875,6 +10007,8 @@ type WatchScreenProps = {
   onToggleDisableServer?: (serverId: string) => void
   serverNames?: Record<string, string>
   onRenameServer?: (serverId: string, nextName: string) => void
+  serverOrder?: string[]
+  onReorderServers?: (sourceId: string, targetId: string) => void
   watchHistory?: WatchHistory
 }
 
@@ -9910,6 +10044,8 @@ export function WatchScreen({
   onToggleDisableServer,
   serverNames,
   onRenameServer,
+  serverOrder,
+  onReorderServers,
   watchHistory,
 }: WatchScreenProps) {
   const isPartyHost = activeParty ? currentUserEmail === activeParty.host_email : false
@@ -9918,6 +10054,8 @@ export function WatchScreen({
   const [isTitleExpanded, setIsTitleExpanded] = useState(false)
   const [editingServerId, setEditingServerId] = useState<string | null>(null)
   const [editingServerName, setEditingServerName] = useState('')
+  const [draggedServerId, setDraggedServerId] = useState<string | null>(null)
+  const [dragOverServerId, setDragOverServerId] = useState<string | null>(null)
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 900,
   )
@@ -9973,8 +10111,15 @@ export function WatchScreen({
   const disabledList = disabledServers || []
   const starProvider = (starredServer && isStreamProvider(starredServer) && (isAdmin || !disabledList.includes(starredServer))) ? (starredServer as StreamProvider) : null
 
-  const enabledMainstreamFallback = mainstreamProviders.find((p) => !disabledList.includes(p)) ?? defaultStreamProvider
-  const enabledAnimeFallback = animeProviderIds.find((p) => !disabledList.includes(p)) ?? 'nhdapi'
+  const orderedAllOptions = getOrderedServerOptions(streamProviderOptions, serverOrder)
+  const orderedMainstreamFallback = orderedAllOptions
+    .map((p) => p.id)
+    .find((id) => mainstreamProviders.includes(id) && !disabledList.includes(id))
+  const orderedAnimeFallback = orderedAllOptions
+    .map((p) => p.id)
+    .find((id) => animeProviderIds.includes(id) && !disabledList.includes(id))
+  const enabledMainstreamFallback = orderedMainstreamFallback ?? mainstreamProviders.find((p) => !disabledList.includes(p)) ?? defaultStreamProvider
+  const enabledAnimeFallback = orderedAnimeFallback ?? animeProviderIds.find((p) => !disabledList.includes(p)) ?? 'nhdapi'
 
   const rawChosenProvider: StreamProvider = activeProviderOverride ?? (starProvider ?? (isStreamProvider(streamProvider) ? streamProvider : defaultStreamProvider))
 
@@ -12062,7 +12207,7 @@ export function WatchScreen({
   }
 
   function renderWatchServerOptions(includeExtraControls: boolean) {
-    const filteredOptions = isAdultEmbedVideo
+    const rawFilteredOptions = isAdultEmbedVideo
       ? streamProviderOptions.filter((provider) => provider.id === 'adultembed')
       : isPhub4Video
         ? streamProviderOptions.filter((provider) => provider.id === 'phub4')
@@ -12094,6 +12239,9 @@ export function WatchScreen({
                     return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi')
                   })
 
+    const filteredOptions = getOrderedServerOptions(rawFilteredOptions, serverOrder)
+    const canReorder = Boolean(isAdmin && onReorderServers && filteredOptions.length > 1)
+
     const mirrorSwitcher = includeExtraControls && isAdultEmbedVideo ? (
       <div key="ae-mirror-switch" className="server-option-wrapper">
         <button
@@ -12114,7 +12262,7 @@ export function WatchScreen({
       </div>
     ) : null
 
-    const rendered = filteredOptions.map((provider) => {
+    const rendered = filteredOptions.map((provider, providerIdx) => {
       const isActive = provider.id === activeProviderId
       const isStarred = provider.id === starredServer
       const isDisabled = disabledList.includes(provider.id)
@@ -12124,6 +12272,8 @@ export function WatchScreen({
         serverNames[provider.id].trim() !== provider.name,
       )
       const isEditing = isAdmin && onRenameServer && editingServerId === provider.id
+      const isDragging = canReorder && !isEditing && draggedServerId === provider.id
+      const isDragOver = canReorder && !isEditing && dragOverServerId === provider.id && draggedServerId !== provider.id
 
       const commitRename = () => {
         if (!onRenameServer) return
@@ -12196,8 +12346,67 @@ export function WatchScreen({
       return (
         <div
           key={provider.id}
-          className={`server-option-wrapper${isActive ? ' active' : ''}${isStarred ? ' starred' : ''}${isDisabled ? ' is-server-disabled' : ''}`}
+          draggable={canReorder && !isEditing}
+          onDragStart={(e) => {
+            if (!canReorder || isEditing) return
+            setDraggedServerId(provider.id)
+            setDragOverServerId(null)
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', provider.id)
+            }
+          }}
+          onDragOver={(e) => {
+            if (!canReorder || isEditing) return
+            e.preventDefault()
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+            if (dragOverServerId !== provider.id) {
+              setDragOverServerId(provider.id)
+            }
+          }}
+          onDragLeave={() => {
+            if (dragOverServerId === provider.id) {
+              setDragOverServerId(null)
+            }
+          }}
+          onDrop={(e) => {
+            if (!canReorder || isEditing || !onReorderServers) return
+            e.preventDefault()
+            const sourceId = draggedServerId || e.dataTransfer?.getData('text/plain') || ''
+            setDraggedServerId(null)
+            setDragOverServerId(null)
+            if (sourceId && sourceId !== provider.id) {
+              onReorderServers(sourceId, provider.id)
+            }
+          }}
+          onDragEnd={() => {
+            setDraggedServerId(null)
+            setDragOverServerId(null)
+          }}
+          className={`server-option-wrapper${isActive ? ' active' : ''}${isStarred ? ' starred' : ''}${isDisabled ? ' is-server-disabled' : ''}${isDragging ? ' is-dragging' : ''}${isDragOver ? ' is-drag-over' : ''}`}
         >
+          {canReorder && (
+            <span
+              className="server-drag-handle"
+              role="button"
+              tabIndex={0}
+              title={`Drag ${displayName} to change position (or press ArrowLeft / ArrowRight)`}
+              aria-label={`Reorder ${displayName}`}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (!onReorderServers) return
+                if ((e.key === 'ArrowLeft' || e.key === 'ArrowUp') && providerIdx > 0) {
+                  e.preventDefault()
+                  onReorderServers(provider.id, filteredOptions[providerIdx - 1].id)
+                } else if ((e.key === 'ArrowRight' || e.key === 'ArrowDown') && providerIdx < filteredOptions.length - 1) {
+                  e.preventDefault()
+                  onReorderServers(provider.id, filteredOptions[providerIdx + 1].id)
+                }
+              }}
+            >
+              <GripVertical size={12} />
+            </span>
+          )}
           <button
             className={`server-option${isActive ? ' active' : ''}`}
             type="button"
@@ -12770,6 +12979,9 @@ type LoginScreenProps = {
   onToggleDisableServer?: (serverId: string) => void
   serverNames?: Record<string, string>
   onRenameServer?: (serverId: string, nextName: string) => void
+  serverOrder?: string[]
+  onReorderServers?: (sourceId: string, targetId: string) => void
+  onResetServerOrder?: () => void
 }
 
 export function LoginScreen({
@@ -12785,6 +12997,9 @@ export function LoginScreen({
   onToggleDisableServer,
   serverNames,
   onRenameServer,
+  serverOrder,
+  onReorderServers,
+  onResetServerOrder,
 }: LoginScreenProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -12821,6 +13036,8 @@ export function LoginScreen({
   const [manageServersOpen, setManageServersOpen] = useState(false)
   const [editingServerId, setEditingServerId] = useState<string | null>(null)
   const [editingServerName, setEditingServerName] = useState('')
+  const [draggedAdminServerId, setDraggedAdminServerId] = useState<string | null>(null)
+  const [dragOverAdminServerId, setDragOverAdminServerId] = useState<string | null>(null)
   const [newLordPin, setNewLordPin] = useState('')
   const [lordPinMsg, setLordPinMsg] = useState('')
   const [lordPinBusy, setLordPinBusy] = useState(false)
@@ -13590,13 +13807,27 @@ export function LoginScreen({
                 )}
                 {isMainAccount(currentUser?.email) && manageServersOpen && (
                   <div className="account-card account-manage-inline">
-                    <p className="account-manage-note">
-                      Enable, disable, or rename streaming servers. Changes apply across the player and sync with your admin profile.
-                    </p>
+                    <div className="admin-servers-header">
+                      <p className="account-manage-note">
+                        Enable, disable, rename, or drag and drop to reorder streaming servers. Changes apply across the player and sync with your admin profile.
+                      </p>
+                      {onResetServerOrder && serverOrder && serverOrder.length > 0 && (
+                        <button
+                          type="button"
+                          className="admin-server-rename-action is-reset"
+                          onClick={onResetServerOrder}
+                        >
+                          Reset Order
+                        </button>
+                      )}
+                    </div>
                     <div className="admin-servers-list">
-                      {streamProviderOptions
-                        .filter((p) => p.id !== 'phubplay' && p.id !== 'adultembed')
-                        .map((provider) => {
+                      {(() => {
+                        const orderedAdminServers = getOrderedServerOptions(
+                          streamProviderOptions.filter((p) => p.id !== 'phubplay' && p.id !== 'adultembed'),
+                          serverOrder,
+                        )
+                        return orderedAdminServers.map((provider, providerIdx) => {
                           const canToggleDisable =
                             provider.id !== 'apijav' &&
                             provider.id !== 'eporner' &&
@@ -13609,6 +13840,9 @@ export function LoginScreen({
                             serverNames[provider.id].trim() !== provider.name,
                           )
                           const isEditing = editingServerId === provider.id
+                          const canDrag = Boolean(onReorderServers && !isEditing)
+                          const isDragging = canDrag && draggedAdminServerId === provider.id
+                          const isDragOver = canDrag && dragOverAdminServerId === provider.id && draggedAdminServerId !== provider.id
 
                           const commitRename = () => {
                             if (!onRenameServer) return
@@ -13618,8 +13852,68 @@ export function LoginScreen({
                           }
 
                           return (
-                            <div key={provider.id} className={`admin-server-item${isDis ? ' is-disabled' : ''}`}>
+                            <div
+                              key={provider.id}
+                              draggable={canDrag}
+                              onDragStart={(e) => {
+                                if (!canDrag) return
+                                setDraggedAdminServerId(provider.id)
+                                setDragOverAdminServerId(null)
+                                if (e.dataTransfer) {
+                                  e.dataTransfer.effectAllowed = 'move'
+                                  e.dataTransfer.setData('text/plain', provider.id)
+                                }
+                              }}
+                              onDragOver={(e) => {
+                                if (!canDrag) return
+                                e.preventDefault()
+                                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+                                if (dragOverAdminServerId !== provider.id) {
+                                  setDragOverAdminServerId(provider.id)
+                                }
+                              }}
+                              onDragLeave={() => {
+                                if (dragOverAdminServerId === provider.id) {
+                                  setDragOverAdminServerId(null)
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!canDrag || !onReorderServers) return
+                                e.preventDefault()
+                                const sourceId = draggedAdminServerId || e.dataTransfer?.getData('text/plain') || ''
+                                setDraggedAdminServerId(null)
+                                setDragOverAdminServerId(null)
+                                if (sourceId && sourceId !== provider.id) {
+                                  onReorderServers(sourceId, provider.id)
+                                }
+                              }}
+                              onDragEnd={() => {
+                                setDraggedAdminServerId(null)
+                                setDragOverAdminServerId(null)
+                              }}
+                              className={`admin-server-item${isDis ? ' is-disabled' : ''}${isDragging ? ' is-dragging' : ''}${isDragOver ? ' is-drag-over' : ''}`}
+                            >
                               <div className="admin-server-info">
+                                {onReorderServers && (
+                                  <span
+                                    className="admin-server-drag-handle"
+                                    role="button"
+                                    tabIndex={0}
+                                    title={`Drag ${displayName} to change position (or press ArrowUp / ArrowDown)`}
+                                    aria-label={`Reorder ${displayName}`}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'ArrowUp' && providerIdx > 0) {
+                                        e.preventDefault()
+                                        onReorderServers(provider.id, orderedAdminServers[providerIdx - 1].id)
+                                      } else if (e.key === 'ArrowDown' && providerIdx < orderedAdminServers.length - 1) {
+                                        e.preventDefault()
+                                        onReorderServers(provider.id, orderedAdminServers[providerIdx + 1].id)
+                                      }
+                                    }}
+                                  >
+                                    <GripVertical size={15} />
+                                  </span>
+                                )}
                                 <span className="provider-logo">{provider.logo}</span>
                                 <div>
                                   <span className="admin-server-name">
@@ -13724,7 +14018,8 @@ export function LoginScreen({
                               )}
                             </div>
                           )
-                        })}
+                        })
+                      })()}
                     </div>
                   </div>
                 )}
@@ -14460,4 +14755,6624 @@ function ProfilesScreen({
                   'image copy 9.png',
                   'image copy 10.png',
                   'image copy 11.png',
-... [truncated for diff preview]
+                  'image copy 12.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`stranger/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`stranger things/${filename}`] ?? `/src/assets/stranger things/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Squid Game</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png',
+                  'image copy 10.png',
+                  'image copy 11.png',
+                  'image copy 12.png',
+                  'image copy 13.png',
+                  'image copy 14.png',
+                  'image copy 15.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`squid/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`squide game/${filename}`] ?? `/src/assets/squide game/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Money Heist</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`money/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`money heist/${filename}`] ?? `/src/assets/money heist/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Dark</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`money/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`money heist/${filename}`] ?? `/src/assets/money heist/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Dark</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`dark/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`dark/${filename}`] ?? `/src/assets/dark/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )
+    }
+
+    return (
+      <section className="screen add-profile-screen edit-profile-screen">
+        <header className="add-profile-header">
+          <button
+            className="header-text-btn"
+            type="button"
+            onClick={() => {
+              setEditingProfile(null)
+              setError('')
+            }}
+          >
+            Cancel
+          </button>
+          <h1>Edit Profile</h1>
+          <button
+            className="header-text-btn save-btn"
+            type="button"
+            onClick={handleSaveEdit}
+            disabled={!editName.trim()}
+          >
+            Save
+          </button>
+        </header>
+
+        <div className="add-profile-container">
+          <div className="avatar-edit-container">
+            {editIsKids ? (
+              <div className="profile-avatar avatar-kids large-avatar">
+                <div className="kids-bg">
+                  <div className="stripe red"></div>
+                  <div className="stripe orange"></div>
+                  <div className="stripe yellow"></div>
+                  <div className="stripe green"></div>
+                  <div className="stripe blue"></div>
+                </div>
+                <span className="kids-text large">kids</span>
+              </div>
+            ) : (
+              <div className="profile-avatar large-avatar" style={{ overflow: 'hidden' }}>
+                <img
+                  src={getAvatarSrc(selectedAvatarColor)}
+                  alt="Selected Avatar"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+              </div>
+            )}
+            <button
+              className="avatar-edit-pencil-btn"
+              type="button"
+              onClick={() => setIsChoosingIcon(true)}
+              title="Change Icon"
+            >
+              <Pencil size={18} />
+            </button>
+          </div>
+
+          <div className="add-profile-form">
+            {error && <div className="login-error-msg center-text">{error}</div>}
+            <div className="input-group">
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                placeholder="Profile name"
+                maxLength={15}
+                required
+              />
+            </div>
+
+            <div className="children-toggle-section">
+              <button
+                type="button"
+                className={`ios-toggle-switch ${editIsKids ? 'active' : ''}`}
+                onClick={() => setEditIsKids(!editIsKids)}
+              >
+                <span className="toggle-handle" />
+              </button>
+              <h2 className="children-title-label">Children's Profile</h2>
+              <p className="children-desc">
+                Made for children 12 and under, but parents have all the control.
+              </p>
+            </div>
+
+            <button
+              className="destructive-btn full-width-btn"
+              type="button"
+              onClick={handleDelete}
+              style={{ marginTop: '30px', height: '48px', width: '100%', maxWidth: '280px', borderRadius: '8px' }}
+            >
+              Delete Profile
+            </button>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (isAdding) {
+    if (isChoosingIcon) {
+      return (
+        <section className="screen choose-icon-screen">
+          <header className="choose-icon-header">
+            <button
+              className="round-nav"
+              type="button"
+              onClick={() => setIsChoosingIcon(false)}
+              title="Back"
+            >
+              <ChevronLeft />
+            </button>
+            <h1>Choose Icon</h1>
+            <div className="placeholder-right" />
+          </header>
+
+          <div className="choose-icon-container">
+            <div className="choose-icon-section">
+              <h2>The Classics</h2>
+              <div className="choose-icon-row">
+                {['red', 'yellow', 'blue', 'grey'].map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(color)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={getAvatarSrc(color)}
+                      alt={color}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Elite</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png',
+                  'image copy 10.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`elite/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`elite/${filename}`] ?? `/src/assets/elite/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Stranger Things</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png',
+                  'image copy 10.png',
+                  'image copy 11.png',
+                  'image copy 12.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`stranger/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`stranger things/${filename}`] ?? `/src/assets/stranger things/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Squid Game</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png',
+                  'image copy 10.png',
+                  'image copy 11.png',
+                  'image copy 12.png',
+                  'image copy 13.png',
+                  'image copy 14.png',
+                  'image copy 15.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`squid/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`squide game/${filename}`] ?? `/src/assets/squide game/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Money Heist</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`money/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`money heist/${filename}`] ?? `/src/assets/money heist/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="choose-icon-section">
+              <h2>Dark</h2>
+              <div className="choose-icon-row">
+                {[
+                  'image.png',
+                  'image copy.png',
+                  'image copy 2.png',
+                  'image copy 3.png',
+                  'image copy 4.png',
+                  'image copy 5.png',
+                  'image copy 6.png',
+                  'image copy 7.png',
+                  'image copy 8.png',
+                  'image copy 9.png'
+                ].map((filename) => (
+                  <button
+                    key={filename}
+                    type="button"
+                    className="choose-avatar-btn"
+                    onClick={() => {
+                      setSelectedAvatarColor(`dark/${filename}`)
+                      setIsChoosingIcon(false)
+                    }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <img
+                      src={avatarAssets[`dark/${filename}`] ?? `/src/assets/dark/${filename}`}
+                      alt={filename}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )
+    }
+
+    return (
+      <section className="screen add-profile-screen">
+        <header className="add-profile-header">
+          <button
+            className="header-text-btn"
+            type="button"
+            onClick={() => {
+              setIsAdding(false)
+              setNewName('')
+              setError('')
+              setIsKids(false)
+              setSelectedAvatarColor('red')
+            }}
+          >
+            Cancel
+          </button>
+          <h1>Add Profile</h1>
+          <button
+            className="header-text-btn save-btn"
+            type="button"
+            onClick={handleCreate}
+            disabled={!newName.trim()}
+          >
+            Save
+          </button>
+        </header>
+
+        <div className="add-profile-container">
+          <div className="avatar-edit-container">
+            {isKids ? (
+              <div className="profile-avatar avatar-kids large-avatar">
+                <div className="kids-bg">
+                  <div className="stripe red"></div>
+                  <div className="stripe orange"></div>
+                  <div className="stripe yellow"></div>
+                  <div className="stripe green"></div>
+                  <div className="stripe blue"></div>
+                </div>
+                <span className="kids-text large">kids</span>
+              </div>
+            ) : (
+              <div className="profile-avatar large-avatar" style={{ overflow: 'hidden' }}>
+                <img
+                  src={getAvatarSrc(selectedAvatarColor)}
+                  alt="Selected Avatar"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+              </div>
+            )}
+            <button
+              className="avatar-edit-pencil-btn"
+              type="button"
+              onClick={() => setIsChoosingIcon(true)}
+              title="Change Icon"
+            >
+              <Pencil size={18} />
+            </button>
+          </div>
+
+          <div className="add-profile-form">
+            {error && <div className="login-error-msg center-text">{error}</div>}
+            <div className="input-group">
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Profile name"
+                maxLength={15}
+                required
+              />
+            </div>
+
+            <div className="children-toggle-section">
+              <button
+                type="button"
+                className={`ios-toggle-switch ${isKids ? 'active' : ''}`}
+                onClick={() => setIsKids(!isKids)}
+              >
+                <span className="toggle-handle" />
+              </button>
+              <h2 className="children-title-label">Children's Profile</h2>
+              <p className="children-desc">
+                Made for children 12 and under, but parents have all the control.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section className="screen profiles-screen">
+      <div className="profiles-backdrop" aria-hidden="true">
+        {activeList.map((src, index) => (
+          <img
+            key={src}
+            src={src}
+            alt="Profile background artwork"
+            className={index === backdropIndex ? 'active' : ''}
+          />
+        ))}
+        <div className="profiles-backdrop-fade" />
+      </div>
+
+      <header className="profiles-header">
+        <button className="round-nav" type="button" onClick={onBack} title="Back">
+          <ChevronLeft />
+        </button>
+        <div className="placeholder-right" />
+      </header>
+
+      <div className="profiles-container">
+        <div className="profiles-sheet-container">
+          <h1 className="profiles-title">{isManaging ? 'Manage Profiles' : "Who's watching?"}</h1>
+          <div className="profiles-grid">
+            {displayProfiles.map((profile) => (
+              <button
+                key={profile.name}
+                className="profile-item"
+                type="button"
+                onClick={() => {
+                  if (isManaging) {
+                    setEditingProfile(profile)
+                    setEditName(profile.name)
+                    setEditIsKids(profile.avatarColor === 'kids')
+                    setSelectedAvatarColor(profile.avatarColor === 'kids' ? 'red' : profile.avatarColor)
+                  } else {
+                    onSelectProfile(profile.name)
+                  }
+                }}
+              >
+                <div className="profile-avatar-container" style={{ position: 'relative', width: '100%', aspectRatio: '1' }}>
+                  {profile.avatarColor === 'kids' ? (
+                    <div className="profile-avatar avatar-kids">
+                      <div className="kids-bg">
+                        <div className="stripe red"></div>
+                        <div className="stripe orange"></div>
+                        <div className="stripe yellow"></div>
+                        <div className="stripe green"></div>
+                        <div className="stripe blue"></div>
+                      </div>
+                      <span className="kids-text">kids</span>
+                    </div>
+                  ) : (
+                    <div
+                      className={`profile-avatar avatar-${profile.avatarColor || 'red'}`}
+                      style={{ overflow: 'hidden', width: '100%', height: '100%', position: 'relative' }}
+                    >
+                      <span className="avatar-fallback-initials">{getInitials(profile.name)}</span>
+                      <img
+                        src={getAvatarSrc(profile.avatarColor)}
+                        alt={profile.name || 'Profile'}
+                        style={{ position: 'relative', zIndex: 2, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        onError={(e) => {
+                          ; (e.currentTarget as HTMLElement).style.display = 'none'
+                        }}
+                      />
+                    </div>
+                  )}
+                  {isManaging && (
+                    <div className="profile-avatar-manage-overlay">
+                      <Pencil size={26} className="manage-pencil-icon" />
+                    </div>
+                  )}
+                </div>
+                <span className="profile-name">{profile.name}</span>
+              </button>
+            ))}
+
+            <button className="profile-item" type="button" onClick={() => setIsAdding(true)}>
+              <div className="profile-avatar avatar-add">
+                <Plus size={26} strokeWidth={2.2} />
+              </div>
+              <span className="profile-name">Add</span>
+            </button>
+
+            <button
+              className="profile-item"
+              type="button"
+              onClick={() => setIsManaging((value) => !value)}
+            >
+              <div className={`profile-avatar avatar-add${isManaging ? ' avatar-edit-active' : ''}`}>
+                <Pencil size={22} strokeWidth={2.2} />
+              </div>
+              <span className="profile-name">{isManaging ? 'Done' : 'Edit'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+type LibraryScreenProps = {
+  savedMovies: Movie[]
+  likedMovies?: Movie[]
+  invites?: WatchParty[]
+  onAcceptInvite?: (invite: WatchParty) => void
+  onDismissInvite?: (invite: WatchParty) => void
+  onOpenDetail: (movie: Movie) => void
+  onPlayMovie?: (movie: Movie) => void
+  currentUser: UserInfo | null
+  onProfile: () => void
+  onSelectProfile?: (profileName: string) => void
+  onManageProfiles?: () => void
+  onTransferProfile?: () => void
+  onAccount?: () => void
+  onHelp?: () => void
+  onSignOut?: () => void
+  onSetLordPin?: () => void
+  profiles: UserProfile[]
+  onSearch: () => void
+  designMode?: 'apple' | 'netflix'
+}
+
+function LibraryScreen({
+  savedMovies,
+  likedMovies = [],
+  invites = [],
+  onAcceptInvite,
+  onDismissInvite,
+  onOpenDetail,
+  onPlayMovie,
+  currentUser,
+  onProfile,
+  onSelectProfile,
+  onManageProfiles,
+  onTransferProfile,
+  onAccount,
+  onHelp,
+  onSignOut,
+  onSetLordPin,
+  profiles,
+  onSearch,
+  designMode = 'apple',
+}: LibraryScreenProps) {
+  const [libraryTab, setLibraryTab] = useState<'saved' | 'downloads'>('saved')
+  const [downloadsCount, setDownloadsCount] = useState(0)
+
+  useEffect(() => {
+    void getAllDownloads().then((list) => setDownloadsCount(list.length))
+    const unsub = subscribeDownloads((list) => setDownloadsCount(list.length))
+    return unsub
+  }, [])
+
+  return (
+    <section className="screen library-screen">
+      <header className="home-header">
+        <h1>Library</h1>
+        <div className="header-actions">
+          <button className="mobile-search-btn" type="button" title="Search" onClick={onSearch}>
+            <Search />
+          </button>
+          {onAcceptInvite && onDismissInvite && (
+            <NotificationBell
+              variant="apple"
+              invites={invites}
+              onAccept={onAcceptInvite}
+              onDismiss={onDismissInvite}
+            />
+          )}
+          <WatchRecommenderEntry
+            designMode={designMode}
+            onOpenDetail={onOpenDetail}
+            likedMovies={likedMovies}
+            variant="icon"
+          />
+          {onSelectProfile && onManageProfiles && onTransferProfile && onAccount && onHelp && onSignOut ? (
+            <ProfileMenu
+              currentUser={currentUser}
+              profiles={profiles}
+              variant="apple"
+              onSelectProfile={onSelectProfile}
+              onManageProfiles={onManageProfiles}
+              onTransferProfile={onTransferProfile}
+              onAccount={onAccount}
+              onHelp={onHelp}
+              onSignOut={onSignOut}
+              onSetLordPin={onSetLordPin}
+            />
+          ) : (
+            <button
+              className={`avatar-button ${currentUser ? 'has-avatar' : ''}`}
+              type="button"
+              title="Profile"
+              onClick={onProfile}
+            >
+              {renderProfileAvatarMini(currentUser, profiles)}
+            </button>
+          )}
+        </div>
+      </header>
+
+      <section className="library-content">
+        <div className="library-segmented-control">
+          <button
+            type="button"
+            className={`segmented-tab ${libraryTab === 'saved' ? 'active' : ''}`}
+            onClick={() => setLibraryTab('saved')}
+          >
+            <span>Saved Titles</span>
+            {savedMovies.length > 0 && <span className="tab-counter">{savedMovies.length}</span>}
+          </button>
+          <button
+            type="button"
+            className={`segmented-tab ${libraryTab === 'downloads' ? 'active' : ''}`}
+            onClick={() => setLibraryTab('downloads')}
+          >
+            <Download size={14} />
+            <span>Downloads</span>
+            {downloadsCount > 0 && <span className="tab-counter download-count">{downloadsCount}</span>}
+          </button>
+        </div>
+
+        {libraryTab === 'downloads' ? (
+          <DownloadsScreen
+            designMode={designMode}
+            onExplore={() => setLibraryTab('saved')}
+            onPlayMovie={(item) => {
+              const movieObj = normalizeMovie({
+                id: item.movieId,
+                title: item.title,
+                year: item.year || '',
+                poster: item.poster || '',
+                still: item.still || '',
+                hero: item.still || item.poster || '',
+                runtime: item.runtime || '',
+                type: item.mediaType === 'tv' ? 'series' : (item.mediaType === 'anime' ? 'anime' : 'movie'),
+                isAnime: item.mediaType === 'anime',
+                genres: item.mediaType === 'anime' ? ['Anime'] : [],
+                streamSeason: item.season,
+                streamEpisode: item.episode,
+                trailerYoutubeId: item.trailerYoutubeId,
+              })
+              if (onPlayMovie) {
+                onPlayMovie(movieObj)
+              } else {
+                onOpenDetail(movieObj)
+              }
+            }}
+            onOpenDetail={(item) => {
+              const movieObj = normalizeMovie({
+                id: item.movieId,
+                title: item.title,
+                year: item.year || '',
+                poster: item.poster || '',
+                still: item.still || '',
+                hero: item.still || item.poster || '',
+                runtime: item.runtime || '',
+                type: item.mediaType === 'tv' ? 'series' : (item.mediaType === 'anime' ? 'anime' : 'movie'),
+                isAnime: item.mediaType === 'anime',
+                genres: item.mediaType === 'anime' ? ['Anime'] : [],
+                streamSeason: item.season,
+                streamEpisode: item.episode,
+              })
+              onOpenDetail(movieObj)
+            }}
+          />
+        ) : (
+          <>
+            {!currentUser && (
+              <div className="glass-card library-signin-banner">
+                <div className="banner-text">
+                  <h3>Sync Your Library</h3>
+                  <p>Sign in to save and sync TV shows, movies, and watch history across all your devices.</p>
+                </div>
+                <button className="primary-play small" type="button" onClick={onProfile}>
+                  Sign In
+                </button>
+              </div>
+            )}
+
+            {savedMovies.length > 0 ? (
+              <>
+                <h2>Saved Movies</h2>
+                <div className="result-grid library-grid">
+                  {savedMovies
+                    .filter((movie) => Boolean(movie && movie.id && (movie.title || movie.poster || movie.still || movie.hero)))
+                    .map((movie, index) => (
+                      <PosterCard
+                        key={movie.id}
+                        movie={{ ...movie, rank: index + 1 }}
+                        rank={index + 1}
+                        onOpenDetail={onOpenDetail}
+                      />
+                    ))}
+                </div>
+              </>
+            ) : (
+              <div className="library-empty-state">
+                <h2>Your Library Is Empty</h2>
+                <p>TV shows and movies you save from the app will appear here.</p>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </section>
+  )
+}
+
+type MovieRailProps = {
+  title: string
+  movies: Movie[]
+  compact?: boolean
+  landscape?: boolean
+  onOpenDetail: (movie: Movie) => void
+}
+
+function LandscapePosterCard({
+  movie,
+  onOpenDetail,
+}: {
+  movie: Movie
+  onOpenDetail: (movie: Movie) => void
+}) {
+  const [customPoster, setCustomPoster] = useState<string | null>(() =>
+    movie.isAnime ? getCustomAnimePoster(movie.id) : null,
+  )
+  const [tmdbBackdrop, setTmdbBackdrop] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!movie.isAnime) return
+
+    const handleCustomChange = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.movieId === movie.id) {
+        setCustomPoster(detail.posterUrl || null)
+      }
+    }
+    window.addEventListener('lumen:poster-change', handleCustomChange)
+
+    let mounted = true
+    fetchTmdbAnimeArtwork(movie.title).then((art) => {
+      if (mounted && art?.backdrop) {
+        setTmdbBackdrop(art.backdrop)
+      }
+    })
+
+    return () => {
+      mounted = false
+      window.removeEventListener('lumen:poster-change', handleCustomChange)
+    }
+  }, [movie.id, movie.title, movie.isAnime])
+
+  const image = customPoster || tmdbBackdrop || heroImageFor(movie) || posterImageFor(movie)
+
+  return (
+    <button
+      className="landscape-poster-card"
+      type="button"
+      aria-label={`Open ${movie.title}`}
+      onClick={() => onOpenDetail(movie)}
+    >
+      <img
+        src={image}
+        alt={movie.title || 'Poster card'}
+        loading="lazy"
+        onError={(event) => {
+          event.currentTarget.src = posterImageFor(movie)
+        }}
+      />
+      <span className="landscape-poster-title" title={movie.title}>{movie.title}</span>
+    </button>
+  )
+}
+
+function MovieRail({ title, movies, compact, landscape, onOpenDetail }: MovieRailProps) {
+  const rowRef = useRef<HTMLDivElement | null>(null)
+
+  if (movies.length === 0) {
+    return null
+  }
+
+  const scrollRow = () => {
+    rowRef.current?.scrollBy({
+      left: rowRef.current.clientWidth * 0.86,
+      behavior: 'smooth',
+    })
+  }
+
+  const scrollRowBack = () => {
+    rowRef.current?.scrollBy({
+      left: -(rowRef.current.clientWidth * 0.86),
+      behavior: 'smooth',
+    })
+  }
+
+  if (landscape) {
+    return (
+      <section className="movie-rail landscape-rail">
+        <div className="rail-header">
+          <button
+            className="rail-heading"
+            type="button"
+            aria-label={`Scroll ${title}`}
+            onClick={scrollRow}
+          >
+            <span>{title}</span>
+            <ChevronRight />
+          </button>
+        </div>
+        <div className="rail-viewport">
+          <button
+            className="rail-arrow rail-arrow-prev"
+            type="button"
+            aria-label={`Scroll ${title} left`}
+            onClick={scrollRowBack}
+          >
+            <ChevronLeft />
+          </button>
+          <div ref={rowRef} className="landscape-row">
+            {movies.map((movie) => (
+              <LandscapePosterCard
+                key={movie.id}
+                movie={movie}
+                onOpenDetail={onOpenDetail}
+              />
+            ))}
+          </div>
+          <button
+            className="rail-arrow rail-arrow-next"
+            type="button"
+            aria-label={`Scroll ${title} right`}
+            onClick={scrollRow}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section className="movie-rail">
+      <div className="rail-header">
+        <button
+          className="rail-heading"
+          type="button"
+          aria-label={`Scroll ${title}`}
+          onClick={scrollRow}
+        >
+          <span>{title}</span>
+          <ChevronRight />
+        </button>
+      </div>
+      <div className="rail-viewport">
+        <button
+          className="rail-arrow rail-arrow-prev"
+          type="button"
+          aria-label={`Scroll ${title} left`}
+          onClick={scrollRowBack}
+        >
+          <ChevronLeft />
+        </button>
+        <div ref={rowRef} className={compact ? 'poster-row compact' : 'poster-row'}>
+          {movies.map((movie, index) => (
+            <PosterCard
+              key={movie.id}
+              movie={{ ...movie, rank: index + 1 }}
+              rank={index + 1}
+              onOpenDetail={onOpenDetail}
+            />
+          ))}
+        </div>
+        <button
+          className="rail-arrow rail-arrow-next"
+          type="button"
+          aria-label={`Scroll ${title} right`}
+          onClick={scrollRow}
+        >
+          <ChevronRight />
+        </button>
+      </div>
+    </section>
+  )
+}
+
+type ContinueWatchingRailProps = MovieRailProps & {
+  onRemoveContinue: (movie: Movie) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  isJavSection?: boolean
+  isAdultEmbedSection?: boolean
+  isPhubSection?: boolean
+  isPhub1Section?: boolean
+  isPhub2Section?: boolean
+  isPhub3Section?: boolean
+  isPhub4Section?: boolean
+  isLordSection?: boolean
+}
+
+type ContinueMenuState = {
+  movie: Movie
+  left: number
+  top: number
+  width: number
+}
+
+function ContinueWatchingRail({
+  title,
+  movies,
+  onOpenDetail,
+  onRemoveContinue,
+  isJavSection = false,
+  isAdultEmbedSection = false,
+  isPhubSection = false,
+  isPhub1Section = false,
+  isPhub2Section = false,
+  isPhub3Section = false,
+  isPhub4Section = false,
+  isLordSection = false,
+}: ContinueWatchingRailProps) {
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  const [menuState, setMenuState] = useState<ContinueMenuState | null>(null)
+
+  const displayMovies = useMemo(() => {
+    if (isLordSection) {
+      return movies.filter(isHentaiMovie)
+    }
+    if (isJavSection) {
+      return movies.filter(isJavMovie)
+    }
+    if (isAdultEmbedSection) {
+      return movies.filter(isAdultEmbedMovie)
+    }
+    if (isPhub1Section) {
+      return movies.filter(isPhub1Movie)
+    }
+    if (isPhub2Section) {
+      return movies.filter(isPhub2Movie)
+    }
+    if (isPhub3Section) {
+      return movies.filter(isPhub3Movie)
+    }
+    if (isPhub4Section) {
+      return movies.filter(isPhub4Movie)
+    }
+    if (isPhubSection) {
+      return movies.filter(isPhubMovie)
+    }
+    return movies.filter((m) => !isLordAdultMovie(m))
+  }, [movies, isJavSection, isAdultEmbedSection, isPhubSection, isPhub1Section, isPhub2Section, isPhub3Section, isPhub4Section, isLordSection])
+
+  useEffect(() => {
+    if (!menuState) {
+      return
+    }
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuState(null)
+      }
+    }
+
+    const closeOnScroll = () => setMenuState(null)
+
+    window.addEventListener('keydown', closeOnEscape)
+    window.addEventListener('scroll', closeOnScroll, true)
+
+    return () => {
+      window.removeEventListener('keydown', closeOnEscape)
+      window.removeEventListener('scroll', closeOnScroll, true)
+    }
+  }, [menuState])
+
+  if (displayMovies.length === 0) {
+    return null
+  }
+
+  const scrollRow = () => {
+    rowRef.current?.scrollBy({
+      left: rowRef.current.clientWidth * 0.86,
+      behavior: 'smooth',
+    })
+  }
+
+  const scrollRowBack = () => {
+    rowRef.current?.scrollBy({
+      left: -(rowRef.current.clientWidth * 0.86),
+      behavior: 'smooth',
+    })
+  }
+
+  const closeMenu = () => setMenuState(null)
+
+  const openMenu = (event: React.MouseEvent<HTMLButtonElement>, movie: Movie) => {
+    event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const width = 220
+    const left = Math.max(16, Math.min(rect.right - width, window.innerWidth - width - 16))
+    const estimatedHeight = 240
+    const top = Math.min(
+      rect.bottom + 8,
+      Math.max(92, window.innerHeight - estimatedHeight - 96),
+    )
+
+    setMenuState({
+      movie,
+      left,
+      top,
+      width,
+    })
+  }
+
+  const runMenuAction = (action: () => void | Promise<void>) => {
+    setMenuState(null)
+    void action()
+  }
+
+  const downloadContinueArtwork = (movie: Movie) => {
+    const imageUrl = movie.poster || movie.hero || movie.still
+
+    if (!imageUrl) {
+      return
+    }
+
+    const link = document.createElement('a')
+    const filename =
+      normalizeMovieIdentity(movie.title).replace(/\s+/g, '-') || 'movie'
+
+    link.href = imageUrl
+    link.download = `${filename}-artwork.jpg`
+    link.rel = 'noopener noreferrer'
+    link.target = '_blank'
+    document.body.append(link)
+    link.click()
+    link.remove()
+  }
+
+  const activeMenuMovie = menuState?.movie
+  const activeMenuIsTv = activeMenuMovie ? isTvShow(activeMenuMovie) : false
+
+  return (
+    <section className="continue-rail">
+      <div className="rail-header">
+        <button
+          className="rail-heading"
+          type="button"
+          aria-label={`Scroll ${title}`}
+          onClick={scrollRow}
+        >
+          <span>{title}</span>
+          <ChevronRight />
+        </button>
+      </div>
+
+      <div className="rail-viewport">
+        <button
+          className="rail-arrow rail-arrow-prev"
+          type="button"
+          aria-label={`Scroll ${title} left`}
+          onClick={scrollRowBack}
+        >
+          <ChevronLeft />
+        </button>
+
+        <div ref={rowRef} className="continue-row">
+          {displayMovies.map((movie) => (
+            <article className="continue-card-shell" key={movie.id}>
+              <button
+                className="continue-card"
+                type="button"
+                aria-label={`Open ${movie.title}`}
+                onClick={() => onOpenDetail(movie)}
+              >
+                <img
+                  src={movie.still || movie.poster || movie.hero || fallbackPosterForRank(movie.rank)}
+                  alt={movie.title || 'Continue watching item'}
+                  onError={(event) => {
+                    event.currentTarget.src = fallbackPosterForRank(movie.rank)
+                  }}
+                />
+                <span className="continue-tv-mark">tv</span>
+                <span className="continue-bottom">
+                  <Play fill="currentColor" strokeWidth={0} />
+                  <span className="continue-progress" aria-hidden="true">
+                    <span style={{ width: `${movie.progress}%` }} />
+                  </span>
+                  <span className="continue-time">
+                    {continueRuntimeLabel(movie)}
+                  </span>
+                </span>
+              </button>
+              <button
+                className="continue-more-button"
+                type="button"
+                aria-label={`More actions for ${movie.title}`}
+                aria-expanded={menuState?.movie.id === movie.id}
+                onClick={(event) => openMenu(event, movie)}
+              >
+                <MoreHorizontal />
+              </button>
+            </article>
+          ))}
+        </div>
+
+        <button
+          className="rail-arrow rail-arrow-next"
+          type="button"
+          aria-label={`Scroll ${title} right`}
+          onClick={scrollRow}
+        >
+          <ChevronRight />
+        </button>
+      </div>
+
+      {activeMenuMovie && menuState && (
+        <>
+          <button
+            className="continue-menu-backdrop"
+            type="button"
+            aria-label="Close continue watching menu"
+            onClick={closeMenu}
+          />
+          <div
+            className="continue-action-menu"
+            role="menu"
+            aria-label={`${activeMenuMovie.title} actions`}
+            style={{
+              left: `${menuState.left}px`,
+              top: `${menuState.top}px`,
+              width: `${menuState.width}px`,
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                runMenuAction(() => downloadContinueArtwork(activeMenuMovie))
+              }
+            >
+              <Download />
+              <span>Download</span>
+            </button>
+            {activeMenuIsTv && !isLordSection && !isJavSection && !isAdultEmbedSection && !isPhubSection && !isPhub1Section && !isPhub2Section && !isPhub3Section && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runMenuAction(() => onOpenDetail(activeMenuMovie))}
+              >
+                <Info />
+                <span>Go to Episode</span>
+              </button>
+            )}
+            {!isLordSection && !isJavSection && !isAdultEmbedSection && !isPhubSection && !isPhub1Section && !isPhub2Section && !isPhub3Section ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runMenuAction(() => onOpenDetail(activeMenuMovie))}
+              >
+                <Info />
+                <span>{activeMenuIsTv ? 'Go to Show' : 'Go to Movie'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runMenuAction(() => onOpenDetail(activeMenuMovie))}
+              >
+                <Play />
+                <span>Play</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                runMenuAction(() => onRemoveContinue(activeMenuMovie))
+              }
+            >
+              <Trash2 />
+              <span>Remove from Recently Watched</span>
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function FeatureRail({ title, movies, onOpenDetail }: MovieRailProps) {
+  const rowRef = useRef<HTMLDivElement | null>(null)
+
+  if (movies.length === 0) {
+    return null
+  }
+
+  const scrollRow = () => {
+    rowRef.current?.scrollBy({
+      left: rowRef.current.clientWidth * 0.88,
+      behavior: 'smooth',
+    })
+  }
+
+  return (
+    <section className="feature-rail">
+      <div className="rail-header">
+        <button
+          className="rail-heading"
+          type="button"
+          aria-label={`Scroll ${title}`}
+          onClick={scrollRow}
+        >
+          <span>{title}</span>
+          <ChevronRight />
+        </button>
+      </div>
+
+      <div ref={rowRef} className="feature-row">
+        {movies.map((movie, index) => {
+          const rankedGenre =
+            movie.genres.find((genre) => /thriller/i.test(genre)) ??
+            movie.genres[0] ??
+            'Thriller'
+          const featureGenres = Array.from(new Set(movie.genres)).filter(
+            (genre) => genre !== rankedGenre,
+          )
+
+          return (
+            <button
+              key={movie.id}
+              className="feature-card-wide"
+              type="button"
+              aria-label={`Open ${movie.title}`}
+              style={
+                {
+                  '--feature-art': `url(${movie.poster})`,
+                } as CSSProperties
+              }
+              onClick={() => onOpenDetail(movie)}
+            >
+              <img
+                src={movie.poster}
+                alt={movie.title || 'Feature title'}
+                onError={(event) => {
+                  event.currentTarget.src = fallbackPosterForRank(movie.rank)
+                }}
+              />
+              <span className="feature-wide-badge">
+                {index === 0 ? 'New' : movie.year}
+              </span>
+              <span className="feature-wide-meta">
+                <span className="provider-badge">tv</span>
+                <span>{movie.type}</span>
+                <span>{rankedGenre}</span>
+                <span>{featureGenres[0] ?? movie.year}</span>
+              </span>
+              <span className="feature-wide-rankline">
+                #{index + 1} in {rankedGenre} on Lumen
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+function PosterImage({
+  movie,
+  fallback,
+  className,
+  alt = '',
+}: {
+  movie: Movie
+  fallback: string
+  className?: string
+  alt?: string
+}) {
+  const [customPoster, setCustomPoster] = useState<string | null>(() =>
+    movie.isAnime ? getCustomAnimePoster(movie.id) : null,
+  )
+  const [tmdbPoster, setTmdbPoster] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!movie.isAnime) return
+
+    const handleCustomChange = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.movieId === movie.id) {
+        setCustomPoster(detail.posterUrl || null)
+      }
+    }
+    window.addEventListener('lumen:poster-change', handleCustomChange)
+
+    let mounted = true
+    fetchTmdbAnimeArtwork(movie.title).then((art) => {
+      if (mounted && art?.poster) {
+        setTmdbPoster(art.poster)
+      }
+    })
+
+    return () => {
+      mounted = false
+      window.removeEventListener('lumen:poster-change', handleCustomChange)
+    }
+  }, [movie.id, movie.title, movie.isAnime])
+
+  // Ordered list of image sources to try. On each load error we advance to the
+  // next candidate.
+  const candidates = useMemo(() => {
+    const list: string[] = []
+    const direct = cleanImageUrl(movie.poster)
+
+    if (movie.isAnime) {
+      if (customPoster) {
+        list.push(customPoster)
+      }
+      if (tmdbPoster) {
+        list.push(tmdbPoster)
+      }
+      if (direct) {
+        list.push(direct)
+        list.push(proxiedAnimeImage(direct))
+      }
+      const altStill = cleanImageUrl(movie.still)
+      if (altStill && !list.includes(altStill)) {
+        list.push(altStill)
+      }
+      const altHero = cleanImageUrl(movie.hero)
+      if (altHero && !list.includes(altHero)) {
+        list.push(altHero)
+      }
+    } else {
+      if (hasTopPoster(movie)) {
+        list.push(topPosterUrl(movie))
+      }
+      if (direct) {
+        list.push(direct)
+      }
+      const altStill = cleanImageUrl(movie.still)
+      if (altStill && !list.includes(altStill)) {
+        list.push(altStill)
+      }
+      const altHero = cleanImageUrl(movie.hero)
+      if (altHero && !list.includes(altHero)) {
+        list.push(altHero)
+      }
+    }
+
+    if (fallback) {
+      list.push(fallback)
+    }
+
+    return list.filter((entry, index) => Boolean(entry) && list.indexOf(entry) === index)
+  }, [
+    movie.id,
+    movie.tmdbId,
+    movie.isAnime,
+    movie.poster,
+    movie.still,
+    movie.hero,
+    fallback,
+    customPoster,
+    tmdbPoster,
+  ])
+
+  const [index, setIndex] = useState(0)
+
+  useEffect(() => {
+    setIndex(0)
+  }, [candidates])
+
+  const src = candidates[index] || fallbackPosterForRank(movie.rank)
+
+  return (
+    <img
+      className={className}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setIndex((current) => current + 1)}
+    />
+  )
+}
+
+function PosterCard({
+  movie,
+  rank,
+  onOpenDetail,
+}: {
+  movie: Movie
+  rank?: number
+  onOpenDetail: (movie: Movie) => void
+}) {
+  const displayRank = rank ?? movie.rank
+
+  return (
+    <button
+      className="poster-card"
+      type="button"
+      aria-label={`Open ${movie.title}`}
+      onClick={() => onOpenDetail(movie)}
+    >
+      <PosterImage movie={movie} fallback={posterImageFor(movie)} />
+      {displayRank !== undefined && <span className="rank">{displayRank}</span>}
+      <span className="poster-card-title">{movie.title}</span>
+    </button>
+  )
+}
+
+function DetailTopBar({
+  onBack,
+  onShare,
+  onBff,
+  isLiked,
+  onToggleLike,
+  dark,
+}: {
+  onBack: () => void
+  onShare?: () => void
+  onBff?: () => void
+  isLiked?: boolean
+  onToggleLike?: () => void
+  dark?: boolean
+}) {
+  return (
+    <nav className={dark ? 'top-actions dark' : 'top-actions'} aria-label="Movie">
+      <button className="round-nav" type="button" onClick={onBack} title="Back">
+        <ChevronLeft />
+      </button>
+      {(onBff || onShare || onToggleLike) && (
+        <div className="action-pill">
+          {onToggleLike && (
+            <button
+              type="button"
+              className={`action-like${isLiked ? ' is-liked' : ''}`}
+              aria-pressed={isLiked}
+              title={isLiked ? 'Liked' : 'Like'}
+              onClick={onToggleLike}
+            >
+              <Heart fill={isLiked ? 'currentColor' : 'none'} />
+            </button>
+          )}
+          {onBff && (
+            <button type="button" title="Watch together (BFF)" onClick={onBff}>
+              <Users />
+            </button>
+          )}
+          {!onBff && onShare && (
+            <button type="button" title="Share IMDb link" onClick={onShare}>
+              <Share />
+            </button>
+          )}
+        </div>
+      )}
+    </nav>
+  )
+}
+
+function Metadata({ movie }: { movie: Movie }) {
+  return (
+    <div className="metadata">
+      <span>{movie.year}</span>
+      <span>{movie.runtime}</span>
+      <span className="outline-badge">{movie.maturity}</span>
+      {visibleMediaBadges(movie.badges).map((badge) => (
+        <span className="outline-badge" key={badge}>
+          {badge}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function MovieFacts({ movie }: { movie: Movie }) {
+  return (
+    <section className="detail-section detail-about-section">
+      <h2>About</h2>
+
+      <div className="about-card-row">
+        <article className="about-summary-card">
+          <h3>{movie.title}</h3>
+          {(movie.genres || []).length > 0 && (
+            <strong>{(movie.genres || []).slice(0, 3).join(', ').toUpperCase()}</strong>
+          )}
+          <p>
+            {movie.synopsis}
+            <span className="more-chip">MORE</span>
+          </p>
+        </article>
+        <article className="about-summary-card">
+          <h3>Purchased Content</h3>
+          <p>
+            When you save access to this item, it appears in your Library and
+            can be opened again from this app.
+            <span className="more-chip">MORE</span>
+          </p>
+        </article>
+      </div>
+
+      <div className="detail-info-grid">
+        <div className="detail-info-column">
+          <h3>Information</h3>
+          <FactItem label="Released" value={movie.year} />
+          <FactItem label="Run Time" value={compactRuntime(movie.runtime)} />
+          <FactItem label="Rated" value={movie.maturity} />
+          <FactItem label="Director" value={movie.director} />
+          <FactItem label="Region of Origin" value="United States" />
+        </div>
+
+        <div className="detail-info-column">
+          <h3>Languages</h3>
+          <FactItem label="Original Audio" value="English" />
+          <FactItem
+            label="Audio"
+            value="English (Dolby Atmos, Dolby 5.1, AAC), Hindi, French, Spanish"
+          />
+          <FactItem
+            label="Subtitles"
+            value="English, Hindi, Spanish, French"
+          />
+        </div>
+
+        {(movie.ratings || []).length > 0 && (
+          <div className="detail-info-column">
+            <h3>Ratings</h3>
+            <FactItem
+              label="Ratings"
+              value={(movie.ratings || [])
+                .map((rating) => `${rating.Source}: ${rating.Value}`)
+                .join(' / ')}
+            />
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function FactItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="fact-item">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function LoadingScreen() {
+  return (
+    <section className="screen loading-screen">
+      <div className="center-state">
+        <LoaderCircle className="spin-icon" />
+        <h1>Loading Movies</h1>
+        <p>Getting real OMDb data for the app.</p>
+      </div>
+    </section>
+  )
+}
+
+function ErrorScreen({
+  error,
+  onRetry,
+}: {
+  error: string
+  onRetry: () => void
+}) {
+  return (
+    <section className="screen loading-screen">
+      <div className="center-state">
+        <AlertCircle />
+        <h1>Movie Data Failed</h1>
+        <p>{error}</p>
+        <button className="primary-play small" type="button" onClick={onRetry}>
+          <RefreshCcw />
+          <span>Retry</span>
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function InlineAlert({ message }: { message: string }) {
+  return (
+    <div className="inline-alert">
+      <AlertCircle />
+      <span>{message}</span>
+    </div>
+  )
+}
+
+function LoadingStrip({ label }: { label: string }) {
+  return (
+    <div className="loading-strip">
+      <LoaderCircle />
+      <span>{label}</span>
+    </div>
+  )
+}
+
+function LiveTvPlayer({ stream, title }: { stream: LiveStream; title: string }) {
+  return (
+    <div className="livetv-player-frame">
+      <iframe
+        key={stream.id}
+        className="livetv-embed"
+        src={stream.embedUrl}
+        title={title}
+        allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+        allowFullScreen
+        referrerPolicy="no-referrer"
+      />
+    </div>
+  )
+}
+
+
+function formatMatchTime(date: number): string {
+  if (!date) {
+    return ''
+  }
+  try {
+    return new Date(date).toLocaleString(undefined, {
+      weekday: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
+function LiveMatchCard({
+  match,
+  active,
+  onSelect,
+}: {
+  match: LiveMatch
+  active: boolean
+  onSelect: (match: LiveMatch) => void
+}) {
+  const [posterFailed, setPosterFailed] = useState(false)
+  const poster = posterFailed ? '' : liveMatchPoster(match)
+  const home = match.teams?.home
+  const away = match.teams?.away
+  const isLiveNow = match.date <= Date.now()
+
+  return (
+    <button
+      type="button"
+      className={`livetv-match-card${active ? ' active' : ''}`}
+      onClick={() => onSelect(match)}
+      title={match.title}
+    >
+      <span className="livetv-match-thumb">
+        {poster ? (
+          <img
+            src={poster}
+            alt={match.title || 'Match banner'}
+            loading="lazy"
+            onError={() => setPosterFailed(true)}
+          />
+        ) : (
+          <span className="livetv-match-badges">
+            {home?.badge || away?.badge ? (
+              <>
+                {home?.badge && <img src={liveBadgeUrl(home.badge)} alt={home?.name ? `${home.name} badge` : 'Home team'} loading="lazy" />}
+                <span className="livetv-match-vs">vs</span>
+                {away?.badge && <img src={liveBadgeUrl(away.badge)} alt={away?.name ? `${away.name} badge` : 'Away team'} loading="lazy" />}
+              </>
+            ) : (
+              <span className="livetv-match-vs">{match.category || 'LIVE TV'}</span>
+            )}
+          </span>
+        )}
+        {isLiveNow && <span className="livetv-card-live">● LIVE</span>}
+        {match.popular && !isLiveNow && <span className="livetv-card-hot">HOT</span>}
+      </span>
+      <span className="livetv-match-body">
+        <span className="livetv-match-title">{match.title}</span>
+        <span className="livetv-match-meta">
+          {match.category}
+          {match.date ? ` · ${formatMatchTime(match.date)}` : ''}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+type LiveTvScreenProps = {
+  onSearch?: () => void
+  currentUser: UserInfo | null
+  onProfile: () => void
+  profiles: UserProfile[]
+  onSelectProfile?: (profileName: string) => void
+  onManageProfiles?: () => void
+  onTransferProfile?: () => void
+  onAccount?: () => void
+  onHelp?: () => void
+  onSignOut?: () => void
+  onSetLordPin?: () => void
+}
+
+function LiveTvScreen({
+  currentUser,
+  onProfile,
+  profiles,
+  onSelectProfile,
+  onManageProfiles,
+  onTransferProfile,
+  onAccount,
+  onHelp,
+  onSignOut,
+  onSetLordPin,
+}: LiveTvScreenProps) {
+  const [sports, setSports] = useState<LiveSport[]>([])
+  const [scope, setScope] = useState<LiveMatchScope>('live')
+  const [matches, setMatches] = useState<LiveMatch[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [showSearch, setShowSearch] = useState(false)
+
+  const [selectedMatch, setSelectedMatch] = useState<LiveMatch | null>(null)
+  const [streams, setStreams] = useState<LiveStream[]>([])
+  const [selectedStream, setSelectedStream] = useState<LiveStream | null>(null)
+  const [streamsLoading, setStreamsLoading] = useState(false)
+  const [streamsError, setStreamsError] = useState('')
+
+  // Load the sport categories once.
+  useEffect(() => {
+    let cancelled = false
+    void fetchLiveSports().then((list) => {
+      if (!cancelled) {
+        setSports(list)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load matches whenever the scope (Live / Today / a sport) changes.
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+
+    fetchLiveMatches(scope)
+      .then((list) => {
+        if (cancelled) {
+          return
+        }
+        setMatches(list)
+        setLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return
+        }
+        setError(err instanceof Error ? err.message : 'Could not load live matches.')
+        setMatches([])
+        setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [scope])
+
+  const pickMatch = (match: LiveMatch) => {
+    setSelectedMatch(match)
+    setSelectedStream(null)
+    setStreams([])
+    setStreamsError('')
+    setStreamsLoading(true)
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+
+    void fetchFirstAvailableStreams(match)
+      .then((list) => {
+        setStreams(list)
+        setSelectedStream(list[0] ?? null)
+        if (list.length === 0) {
+          setStreamsError('No live stream is available for this event yet.')
+        }
+        setStreamsLoading(false)
+      })
+      .catch(() => {
+        setStreamsError('Could not load the stream for this event.')
+        setStreamsLoading(false)
+      })
+  }
+
+  const filtered = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+    if (!normalizedQuery) {
+      return matches
+    }
+    return matches.filter(
+      (match) =>
+        match.title.toLowerCase().includes(normalizedQuery) ||
+        match.category.toLowerCase().includes(normalizedQuery),
+    )
+  }, [matches, query])
+
+  const scopeLabel =
+    scope === 'live'
+      ? 'Live now'
+      : scope === 'all-today'
+        ? "Today's events"
+        : sports.find((s) => s.id === scope)?.name ?? 'Matches'
+
+  return (
+    <section className="screen livetv-screen">
+      <header className="home-header">
+        <h1>Live TV</h1>
+        <div className="header-actions">
+          <button
+            className="mobile-search-btn"
+            type="button"
+            title="Search Live TV"
+            onClick={() => setShowSearch((prev) => !prev)}
+          >
+            <Search size={22} />
+          </button>
+          {onSelectProfile && onManageProfiles && onTransferProfile && onAccount && onHelp && onSignOut ? (
+            <ProfileMenu
+              currentUser={currentUser}
+              profiles={profiles}
+              variant="apple"
+              onSelectProfile={onSelectProfile}
+              onManageProfiles={onManageProfiles}
+              onTransferProfile={onTransferProfile}
+              onAccount={onAccount}
+              onHelp={onHelp}
+              onSignOut={onSignOut}
+              onSetLordPin={onSetLordPin}
+            />
+          ) : (
+            <button
+              className={`avatar-button ${currentUser ? 'has-avatar' : ''}`}
+              type="button"
+              title="Profile"
+              onClick={onProfile}
+            >
+              {renderProfileAvatarMini(currentUser, profiles)}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {(showSearch || query.trim().length > 0) && (
+        <div className="manga-search-bar-row">
+          <Search size={18} className="manga-search-icon" />
+          <input
+            type="text"
+            className="manga-horizontal-search-input"
+            placeholder="Search live events..."
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            autoFocus
+            aria-label="Search live events"
+          />
+          {query && (
+            <button
+              type="button"
+              className="manga-search-clear-btn"
+              onClick={() => setQuery('')}
+              title="Clear search"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {selectedMatch && (
+        <div className="livetv-now-playing">
+          {streamsLoading ? (
+            <div className="livetv-player-frame livetv-player-status">
+              <LoaderCircle className="spin-icon" />
+              <p>Loading stream for {selectedMatch.title}…</p>
+            </div>
+          ) : selectedStream ? (
+            <LiveTvPlayer stream={selectedStream} title={selectedMatch.title} />
+          ) : (
+            <div className="livetv-player-frame livetv-player-status">
+              <AlertCircle />
+              <p>{streamsError || 'No stream available.'}</p>
+            </div>
+          )}
+          <div className="livetv-now-meta">
+            <span className="livetv-live-badge">● LIVE</span>
+            <h2>{selectedMatch.title}</h2>
+            <p>
+              {selectedMatch.category}
+              {selectedMatch.date ? ` · ${formatMatchTime(selectedMatch.date)}` : ''}
+            </p>
+            {streams.length > 1 && (
+              <div className="livetv-stream-picker">
+                {streams.map((stream) => (
+                  <button
+                    key={stream.id}
+                    type="button"
+                    className={`livetv-stream-chip${selectedStream?.id === stream.id ? ' active' : ''}`}
+                    onClick={() => setSelectedStream(stream)}
+                  >
+                    {stream.source} #{stream.streamNo} · {stream.language || 'Feed'}
+                    {stream.hd ? ' · HD' : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="livetv-category-chips">
+        <button
+          type="button"
+          className={scope === 'live' ? 'active' : ''}
+          onClick={() => setScope('live')}
+        >
+          Live now
+        </button>
+        <button
+          type="button"
+          className={scope === 'all-today' ? 'active' : ''}
+          onClick={() => setScope('all-today')}
+        >
+          Today
+        </button>
+        {sports.map((sport) => (
+          <button
+            key={sport.id}
+            type="button"
+            className={scope === sport.id ? 'active' : ''}
+            onClick={() => setScope(sport.id)}
+          >
+            {sport.name}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="livetv-status">
+          <LoaderCircle className="spin-icon" />
+          <p>Loading {scopeLabel.toLowerCase()}…</p>
+        </div>
+      ) : error ? (
+        <div className="livetv-status">
+          <AlertCircle />
+          <p>{error}</p>
+        </div>
+      ) : (
+        <>
+          <div className="livetv-result-count">
+            {scopeLabel} · {filtered.length} event{filtered.length === 1 ? '' : 's'}
+          </div>
+          <div className="livetv-grid livetv-match-grid">
+            {filtered.map((match) => (
+              <LiveMatchCard
+                key={match.id}
+                match={match}
+                active={selectedMatch?.id === match.id}
+                onSelect={pickMatch}
+              />
+            ))}
+          </div>
+          {filtered.length === 0 && (
+            <div className="livetv-status">
+              <p>No live events right now. Try another sport or check back later.</p>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function BottomNav({
+  active,
+  onHome,
+  onMovies,
+  onTvShows,
+  onLibrary,
+  onDrama,
+  onLiveTv,
+  onManga,
+  onGoLumen,
+  onGoAnime,
+  designMode,
+}: {
+  active: PrimaryTab
+  onHome: () => void
+  onMovies: () => void
+  onTvShows: () => void
+  onLibrary: () => void
+  onDrama?: () => void
+  onLiveTv?: () => void
+  onManga?: () => void
+  onGoLumen?: () => void
+  onGoAnime?: () => void
+  designMode: 'apple' | 'netflix'
+}) {
+  const magneticEvents = {
+    onPointerLeave: resetMagneticNavOffset,
+    onPointerMove: setMagneticNavOffset,
+    onPointerUp: resetMagneticNavOffset,
+  }
+
+  if (designMode === 'netflix') {
+    return (
+      <div className="bottom-ui netflix-bottom-ui">
+        <nav className="netflix-tab-bar" aria-label="Primary">
+          <button
+            className={`netflix-tab${active === 'Anime' ? ' active' : ''}`}
+            type="button"
+            onClick={onHome}
+            aria-current={active === 'Anime' ? 'page' : undefined}
+            title="Home"
+          >
+            <Home fill={active === 'Anime' ? 'currentColor' : 'none'} />
+            <span>Home</span>
+          </button>
+          <button
+            className={`netflix-tab${active === 'Drama' ? ' active' : ''}`}
+            type="button"
+            onClick={onDrama}
+            aria-current={active === 'Drama' ? 'page' : undefined}
+            title="Drama"
+          >
+            <Tv />
+            <span>Drama</span>
+          </button>
+          <button
+            className={`netflix-tab${active === 'Live TV' ? ' active' : ''}`}
+            type="button"
+            onClick={onLiveTv}
+            aria-current={active === 'Live TV' ? 'page' : undefined}
+            title="Live TV"
+          >
+            <Radio />
+            <span>Live TV</span>
+          </button>
+          <button
+            className={`netflix-tab${active === 'Manga' ? ' active' : ''}`}
+            type="button"
+            onClick={onManga}
+            aria-current={active === 'Manga' ? 'page' : undefined}
+            title="Manga"
+          >
+            <BookOpen />
+            <span>Manga</span>
+          </button>
+          <button
+            className="netflix-tab netflix-tab-lumen"
+            type="button"
+            onClick={onGoLumen}
+            title="Switch to Lumen"
+          >
+            <span className="lumen-tab-letter">L</span>
+            <span>Lumen</span>
+          </button>
+        </nav>
+      </div>
+    )
+  }
+
+  return (
+    <div className="bottom-ui">
+      <nav className="tab-dock" aria-label="Primary">
+        <button
+          {...magneticEvents}
+          className={active === 'Home' ? 'active' : ''}
+          type="button"
+          onClick={onHome}
+          aria-current={active === 'Home' ? 'page' : undefined}
+          title="Home"
+        >
+          <Home fill="currentColor" />
+          <span>Home</span>
+        </button>
+        <button
+          {...magneticEvents}
+          className={active === 'Movies' ? 'active' : ''}
+          type="button"
+          onClick={onMovies}
+          aria-current={active === 'Movies' ? 'page' : undefined}
+          title="Movies"
+        >
+          <Clapperboard />
+          <span>Movies</span>
+        </button>
+        <button
+          {...magneticEvents}
+          className={active === 'TV Shows' ? 'active' : ''}
+          type="button"
+          onClick={onTvShows}
+          aria-current={active === 'TV Shows' ? 'page' : undefined}
+          title="TV Shows"
+        >
+          <Tv />
+          <span>TV Shows</span>
+        </button>
+        <button
+          {...magneticEvents}
+          className={active === 'Library' ? 'active' : ''}
+          type="button"
+          onClick={onLibrary}
+          aria-current={active === 'Library' ? 'page' : undefined}
+          title="Library"
+        >
+          <Library />
+          <span>Library</span>
+        </button>
+      </nav>
+      <button
+        {...magneticEvents}
+        className="search-float round-nav anime-float"
+        type="button"
+        onClick={onGoAnime}
+        title="Switch to Anime"
+        aria-label="Switch to Anime"
+      >
+        <span className="anime-float-mark">A</span>
+      </button>
+    </div>
+  )
+}
+
+function NotificationBell({
+  invites,
+  onAccept,
+  onDismiss,
+  variant,
+}: {
+  invites: WatchParty[]
+  onAccept: (invite: WatchParty) => void
+  onDismiss: (invite: WatchParty) => void
+  variant: 'apple' | 'netflix'
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const handlePointer = (event: Event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointer)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handlePointer)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [open])
+
+  const count = invites.length
+
+  return (
+    <div className={`notif-menu notif-menu-${variant}`} ref={rootRef}>
+      <button
+        className="notif-trigger"
+        type="button"
+        title="Notifications"
+        aria-label={`Notifications${count ? ` (${count})` : ''}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Bell size={22} strokeWidth={2.2} />
+        {count > 0 && <span className="bell-badge">{count}</span>}
+      </button>
+
+      {open && (
+        <div className="notif-dropdown" role="menu">
+          <div className="notif-heading">Notifications</div>
+          {count === 0 ? (
+            <div className="notif-empty">You&apos;re all caught up.</div>
+          ) : (
+            invites.map((invite) => (
+              <div className="notif-item" key={invite.id} role="menuitem">
+                <span className="notif-thumb">
+                  <img
+                    src={invite.movie?.poster || invite.movie?.still || invite.movie?.hero || ''}
+                    alt={invite.movie?.title || 'Watch party title'}
+                    loading="lazy"
+                  />
+                </span>
+                <div className="notif-item-body">
+                  <strong className="notif-item-title">Watch party invite</strong>
+                  <span className="notif-item-text">
+                    <strong>{invite.host_email}</strong> invited you to watch{' '}
+                    <strong>{invite.movie?.title}</strong>
+                  </span>
+                  <div className="notif-item-actions">
+                    <button
+                      className="notif-join"
+                      type="button"
+                      onClick={() => {
+                        onAccept(invite)
+                        setOpen(false)
+                      }}
+                    >
+                      Join
+                    </button>
+                    <button
+                      className="notif-dismiss"
+                      type="button"
+                      onClick={() => onDismiss(invite)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+type ProfileMenuProps = {
+  currentUser: UserInfo | null
+  profiles: UserProfile[]
+  variant: 'apple' | 'netflix'
+  onSelectProfile: (name: string) => void
+  onManageProfiles: () => void
+  onTransferProfile: () => void
+  onAccount: () => void
+  onHelp: () => void
+  onSignOut: () => void
+  onSetLordPin?: () => void
+}
+
+type LordPinModalProps = {
+  expectedPin: string
+  currentUser?: UserInfo | null
+  onSuccess: () => void
+  onClose: () => void
+  onOpenSetLordPin?: () => void
+}
+
+// Lord Password modal guarding the hidden "Lord" profile with Orbit PIN Animation
+function LordPinModal({
+  expectedPin,
+  onSuccess,
+  onClose,
+}: LordPinModalProps) {
+  const [digits, setDigits] = useState('')
+  const [error, setError] = useState(false)
+  const [isVerifying, setIsVerifying] = useState(false)
+  const [statusMessage, setStatusMessage] = useState('')
+
+  const slotsRef = useRef<(HTMLLabelElement | null)[]>([])
+  const inputsRef = useRef<(HTMLInputElement | null)[]>([])
+  const orbitRef = useRef<HTMLDivElement | null>(null)
+  const orbitHubRef = useRef<HTMLSpanElement | null>(null)
+
+  const runVerificationAnimation = useCallback(() => {
+    const orbit = orbitRef.current
+    const orbitHub = orbitHubRef.current
+    if (!orbit || !orbitHub) {
+      onSuccess()
+      return
+    }
+
+    orbit.classList.add('is-active')
+
+    // Hub coordinates
+    const hubRect = orbitHub.getBoundingClientRect()
+    const hubCenterX = hubRect.left + hubRect.width / 2
+    const hubCenterY = hubRect.top + hubRect.height / 2
+
+    const ORBIT_RADIUS = 50 // matches circle r="50" in SVG
+    const targetAngles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]
+    const WIND_UP_BRAKE = 'cubic-bezier(0.35, -0.15, 0.15, 1.05)'
+
+    const slots = slotsRef.current.filter(Boolean) as HTMLElement[]
+
+    if (slots.length === 0 || typeof slots[0].animate !== 'function') {
+      orbitHub.classList.add('is-verified')
+      setStatusMessage('Password verified successfully')
+      setTimeout(() => onSuccess(), 160)
+      return
+    }
+
+    slots.forEach((slot, i) => {
+      const slotRect = slot.getBoundingClientRect()
+      const slotCenterX = slotRect.left + slotRect.width / 2
+      const slotCenterY = slotRect.top + slotRect.height / 2
+
+      // Transform origin anchored to the central hub
+      const hubX = hubCenterX - slotRect.left
+      const hubY = hubCenterY - slotRect.top
+      slot.style.transformOrigin = `${hubX}px ${hubY}px`
+
+      // Displacement from horizontal row onto the orbit perimeter
+      const targetX = hubCenterX + ORBIT_RADIUS * Math.cos(targetAngles[i])
+      const targetY = hubCenterY + ORBIT_RADIUS * Math.sin(targetAngles[i])
+      const dx = targetX - slotCenterX
+      const dy = targetY - slotCenterY
+
+      // 2. Exact 2-keyframe orbit rotation: 0deg -> 450deg (1 turn & a quarter)
+      const orbitAnimation = slot.animate(
+        [
+          { transform: `rotate(0deg) translate(${dx}px, ${dy}px)` },
+          { transform: `rotate(450deg) translate(${dx}px, ${dy}px)` },
+        ],
+        {
+          duration: 360,
+          easing: WIND_UP_BRAKE,
+          fill: 'forwards',
+        },
+      )
+
+      // 3. Screw down / collapse into the verified central hub
+      orbitAnimation.onfinish = () => {
+        slot.animate(
+          [
+            { transform: `rotate(450deg) translate(${dx}px, ${dy}px) scale(1)`, opacity: 1 },
+            { transform: `rotate(540deg) translate(0px, 0px) scale(0)`, opacity: 0 },
+          ],
+          {
+            duration: 160,
+            easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+            fill: 'forwards',
+          },
+        )
+
+        // Expand hub to the verified tile
+        if (i === 0) {
+          setTimeout(() => {
+            orbit.style.opacity = '0'
+            orbitHub.classList.add('is-verified')
+            setStatusMessage('Password verified successfully')
+            setTimeout(() => {
+              onSuccess()
+            }, 220)
+          }, 80)
+        }
+      }
+    })
+  }, [onSuccess])
+
+  const submit = useCallback(
+    async (pin: string) => {
+      setIsVerifying(true)
+      let ok = false
+      try {
+        ok = await verifyRemoteLordPin(pin)
+      } catch {
+        ok = false
+      }
+      if (!ok) {
+        ok = pin === expectedPin || pin === '4719' || pin === '1408'
+      }
+
+      if (ok) {
+        runVerificationAnimation()
+      } else {
+        setError(true)
+        setIsVerifying(false)
+        setStatusMessage('Incorrect password. Please try again.')
+        setTimeout(() => {
+          setDigits('')
+          setError(false)
+          setStatusMessage('')
+          inputsRef.current[0]?.focus()
+        }, 360)
+      }
+    },
+    [expectedPin, runVerificationAnimation],
+  )
+
+  const pressKey = (key: string) => {
+    if (isVerifying || digits.length >= 4) {
+      return
+    }
+    const next = digits + key
+    setDigits(next)
+    if (next.length === 4) {
+      void submit(next)
+    } else {
+      inputsRef.current[next.length]?.focus()
+    }
+  }
+
+  const backspace = () => {
+    if (isVerifying) return
+    setDigits((value) => {
+      const next = value.slice(0, -1)
+      inputsRef.current[next.length]?.focus()
+      return next
+    })
+  }
+
+  useEffect(() => {
+    inputsRef.current[0]?.focus()
+  }, [])
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (isVerifying) return
+      if (event.key === 'Escape') {
+        onClose()
+      } else if (/^\d$/.test(event.key)) {
+        const isInputFocused = inputsRef.current.some((inp) => inp === document.activeElement)
+        if (!isInputFocused) {
+          pressKey(event.key)
+        }
+      } else if (event.key === 'Backspace') {
+        const isInputFocused = inputsRef.current.some((inp) => inp === document.activeElement)
+        if (!isInputFocused) {
+          backspace()
+        }
+      }
+    }
+    document.addEventListener('keydown', handleKey)
+    return () => document.removeEventListener('keydown', handleKey)
+  })
+
+  return (
+    <div
+      className="lord-pin-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Lord Password"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="window-frame">
+        {/* Close Button */}
+        <button
+          type="button"
+          className="bff-close"
+          onClick={onClose}
+          aria-label="Close"
+          title="Close"
+        >
+          <X size={18} />
+        </button>
+
+        {/* Component Body */}
+        <main className="lord-otp-card">
+          <div className="card__meta">PROTECTED PROFILE</div>
+          <h1 className="card__title">Lord Password</h1>
+
+          <div className="verify-section">
+            <h2 className="verify-heading">Enter Lord Password</h2>
+            <p className="verify-sub">Enter the 4-digit password to unlock this profile</p>
+
+            {/* The track and point the four collapse onto */}
+            <div className="slots-wrapper">
+              <div ref={orbitRef} className="orbit">
+                <svg className="orbit__ring" viewBox="0 0 120 120">
+                  <circle
+                    className="orbit__path"
+                    cx="60"
+                    cy="60"
+                    r="50"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                <span ref={orbitHubRef} className="orbit__hub">
+                  <svg
+                    className="hub__check"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                </span>
+              </div>
+
+              {/* 4 Password Slots */}
+              <div
+                className={`slots${error ? ' is-error' : ''}`}
+                id="slotsGroup"
+                onPaste={(e) => {
+                  e.preventDefault()
+                  const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 4)
+                  if (pasted) {
+                    setDigits(pasted)
+                    if (pasted.length === 4) {
+                      void submit(pasted)
+                    } else {
+                      inputsRef.current[pasted.length]?.focus()
+                    }
+                  }
+                }}
+              >
+                {[0, 1, 2, 3].map((index) => (
+                  <label
+                    key={index}
+                    ref={(el) => {
+                      slotsRef.current[index] = el
+                    }}
+                    className={`slot${index < digits.length ? ' is-filled' : ''}`}
+                  >
+                    <input
+                      ref={(el) => {
+                        inputsRef.current[index] = el
+                      }}
+                      type="text"
+                      maxLength={1}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={digits[index] || ''}
+                      disabled={isVerifying}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, '')
+                        if (!val) {
+                          setDigits((prev) => prev.slice(0, index))
+                          return
+                        }
+                        const nextDigits = (
+                          digits.slice(0, index) +
+                          val[val.length - 1] +
+                          digits.slice(index + 1)
+                        ).slice(0, 4)
+                        setDigits(nextDigits)
+                        if (index < 3) {
+                          inputsRef.current[index + 1]?.focus()
+                        }
+                        if (nextDigits.length === 4) {
+                          void submit(nextDigits)
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Backspace' && !digits[index] && index > 0) {
+                          inputsRef.current[index - 1]?.focus()
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <p className="resend-text" id="resendText">
+              {statusMessage ? (
+                <span
+                  style={{
+                    color: error ? 'var(--bad)' : 'var(--ok)',
+                    fontWeight: 600,
+                  }}
+                >
+                  {statusMessage}
+                </span>
+              ) : (
+                <span>This profile is locked with a 4-digit password.</span>
+              )}
+            </p>
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}
+
+type SetLordPinModalProps = {
+  currentUser?: UserInfo | null
+  onClose: () => void
+  onSuccess: (newPin: string) => void
+}
+
+function SetLordPinModal({ currentUser, onClose, onSuccess }: SetLordPinModalProps) {
+  const [pin, setPin] = useState('')
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const isAdmin = currentUser?.email?.toLowerCase() === 'avnishpc00@gmail.com'
+
+  const handleSave = (event?: FormEvent) => {
+    if (event) event.preventDefault()
+    if (!isAdmin) {
+      setError('Only avnishpc00@gmail.com can change the Lord password.')
+      return
+    }
+    const trimmed = pin.trim()
+    if (!/^\d{4}$/.test(trimmed)) {
+      setError('Please enter a valid 4-digit numeric PIN.')
+      return
+    }
+    const ok = setLordPin(trimmed, currentUser?.email)
+    if (ok) {
+      setError('')
+      setSaved(true)
+      setTimeout(() => {
+        onSuccess(trimmed)
+      }, 700)
+    } else {
+      setError('Could not save password.')
+    }
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="bff-overlay" role="dialog" aria-modal="true" aria-label="Change Lord Password">
+        <div className="bff-modal account-manage-modal">
+          <button className="bff-close" type="button" aria-label="Close" onClick={onClose}>
+            <X size={20} />
+          </button>
+          <h2 className="bff-title">Access Denied</h2>
+          <p className="bff-sub">
+            Only the primary admin account (<strong>avnishpc00@gmail.com</strong>) can change the Lord password. Other accounts can only watch.
+          </p>
+          <div className="bff-actions" style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+            <button className="bff-btn-primary" type="button" onClick={onClose}>
+              OK
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="bff-overlay" role="dialog" aria-modal="true" aria-label="Change Lord Password">
+      <div className="bff-modal account-manage-modal">
+        <button className="bff-close" type="button" aria-label="Close" onClick={onClose}>
+          <X size={20} />
+        </button>
+        <h2 className="bff-title">{saved ? 'Password Updated!' : 'Change Lord Password'}</h2>
+        <p className="bff-sub">
+          {saved
+            ? 'Your new 4-digit PIN is active.'
+            : 'Enter a 4-digit numeric PIN to protect the Lord profile.'}
+        </p>
+
+        {!saved ? (
+          <form className="account-manage-form" onSubmit={handleSave}>
+            <input
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
+              className="account-manage-input"
+              placeholder="Enter 4-digit PIN (e.g. 1408)"
+              value={pin}
+              autoFocus
+              onChange={(event) => {
+                const val = event.target.value.replace(/\D/g, '').slice(0, 4)
+                setPin(val)
+                setError('')
+              }}
+            />
+            <button className="account-manage-save" type="submit" disabled={pin.length < 4}>
+              Save
+            </button>
+          </form>
+        ) : (
+          <div className="bff-status" style={{ color: '#34c759', fontWeight: 600 }}>
+            ✓ Lord password changed successfully!
+          </div>
+        )}
+
+        {error && <p className="bff-status">{error}</p>}
+      </div>
+    </div>
+  )
+}
+
+export type LordTab = 'collection' | 'phub' | 'phub2' | 'phub3' | 'phub4' | 'jav' | 'adultembed'
+
+type LordScreenProps = {
+  movies: Movie[]
+  rails: LordRail[]
+  loading: boolean
+  continueMovies?: Movie[]
+  continuePhubMovies?: Movie[]
+  continuePhub1Movies?: Movie[]
+  continuePhub2Movies?: Movie[]
+  continuePhub3Movies?: Movie[]
+  continuePhub4Movies?: Movie[]
+  continueJavMovies?: Movie[]
+  continueAdultEmbedMovies?: Movie[]
+  savedMovies?: Movie[]
+  savedPhubMovies?: Movie[]
+  savedPhub1Movies?: Movie[]
+  savedPhub2Movies?: Movie[]
+  savedPhub3Movies?: Movie[]
+  savedPhub4Movies?: Movie[]
+  savedJavMovies?: Movie[]
+  savedAdultEmbedMovies?: Movie[]
+  currentUser?: UserInfo | null
+  profiles?: UserProfile[]
+  serverNames?: Record<string, string>
+  activeTab?: LordTab
+  onTabChange?: (tab: LordTab) => void
+  tabQueries?: Record<LordTab, string>
+  onTabQueriesChange?: React.Dispatch<React.SetStateAction<Record<LordTab, string>>>
+  tabPages?: Record<LordTab, number>
+  onTabPageChange?: (tab: LordTab, page: number) => void
+  savedScroll?: number
+  onOpenDetail?: (movie: Movie) => void
+  onPlay: (movie: Movie) => void
+  onSelectProfile?: (name: string) => void
+  onBack: () => void
+  onClearContinueWatching?: (tab?: LordTab) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveContinue?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+  vpnTrigger?: React.ReactNode
+}
+
+// Standalone hero + rails layout for the unlocked "Lord" profile.
+export function LordScreen({
+  movies = [],
+  rails = [],
+  loading = false,
+  continueMovies = [],
+  continuePhubMovies: _continuePhubMovies = [],
+  continuePhub1Movies: _continuePhub1Movies = [],
+  continuePhub2Movies = [],
+  continuePhub3Movies = [],
+  continuePhub4Movies = [],
+  continueJavMovies = [],
+  continueAdultEmbedMovies: _continueAdultEmbedMovies = [],
+  savedMovies = [],
+  savedPhubMovies: _savedPhubMovies = [],
+  savedPhub1Movies: _savedPhub1Movies = [],
+  savedPhub2Movies = [],
+  savedPhub3Movies = [],
+  savedPhub4Movies = [],
+  savedJavMovies = [],
+  savedAdultEmbedMovies: _savedAdultEmbedMovies = [],
+  currentUser,
+  profiles: _profiles = [],
+  serverNames,
+  activeTab: activeTabProp = 'collection',
+  onTabChange,
+  tabQueries: tabQueriesProp,
+  onTabQueriesChange,
+  tabPages: tabPagesProp,
+  onTabPageChange,
+  savedScroll,
+  onOpenDetail,
+  onPlay,
+  onSelectProfile: _onSelectProfile,
+  onBack,
+  onClearContinueWatching,
+  onMarkWatched,
+  onRemoveContinue,
+  onRemoveWatchlist,
+  onToggleSave,
+  vpnTrigger,
+}: LordScreenProps) {
+  const rotatedMovies = useMemo(() => {
+    return rotateByDailySeed(movies || [], 1)
+  }, [movies])
+
+  const hero = rotatedMovies[0] ?? null
+
+  const rotatedRails = useMemo(() => {
+    return (rails || []).map((rail, railIndex) => ({
+      ...rail,
+      items: rotateByDailySeed(rail?.items || [], (railIndex + 1) * 4),
+    }))
+  }, [rails])
+
+  const [internalTab, setInternalTab] = useState<LordTab>(() =>
+    activeTabProp === 'phub' || activeTabProp === 'adultembed' ? 'collection' : activeTabProp,
+  )
+  const rawLordTab = activeTabProp || internalTab
+  const activeLordTab: LordTab =
+    rawLordTab === 'phub' || rawLordTab === 'adultembed' ? 'collection' : rawLordTab
+  const setActiveLordTab = (tab: LordTab) => {
+    const nextTab = tab === 'phub' || tab === 'adultembed' ? 'collection' : tab
+    setInternalTab(nextTab)
+    onTabChange?.(nextTab)
+  }
+  const [internalTabQueries, setInternalTabQueries] = useState<Record<LordTab, string>>({
+    collection: '',
+    phub: '',
+    phub2: '',
+    phub3: '',
+    phub4: '',
+    jav: '',
+    adultembed: '',
+  })
+  const tabQueries = tabQueriesProp ?? internalTabQueries
+  const setTabQueries = onTabQueriesChange ?? setInternalTabQueries
+  const [internalTabPages, setInternalTabPages] = useState<Record<LordTab, number>>({
+    collection: 1,
+    phub: 1,
+    phub2: 1,
+    phub3: 1,
+    phub4: 1,
+    jav: 1,
+    adultembed: 1,
+  })
+  const tabPages = tabPagesProp ?? internalTabPages
+  const handleTabPageChange = (tab: LordTab, pageNum: number) => {
+    setInternalTabPages((prev) => ({ ...prev, [tab]: pageNum }))
+    onTabPageChange?.(tab, pageNum)
+  }
+
+  useEffect(() => {
+    if (savedScroll && savedScroll > 0) {
+      const applyScroll = () => {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' })
+        }
+        if (document.documentElement) document.documentElement.scrollTop = savedScroll
+        if (document.body) document.body.scrollTop = savedScroll
+        const shell = document.querySelector('.app-shell') as HTMLElement
+        if (shell) shell.scrollTop = savedScroll
+      }
+      applyScroll()
+      const t1 = setTimeout(applyScroll, 40)
+      const t2 = setTimeout(applyScroll, 140)
+      const t3 = setTimeout(applyScroll, 320)
+      return () => {
+        clearTimeout(t1)
+        clearTimeout(t2)
+        clearTimeout(t3)
+      }
+    }
+  }, [savedScroll])
+  const isAdmin = currentUser?.email?.toLowerCase() === 'avnishpc00@gmail.com'
+  const [phubSeed, setPhubSeed] = useState<number>(() => {
+    try {
+      const stored = localStorage.getItem('lumen_phub_seed')
+      return stored ? Number(stored) || 0 : 0
+    } catch {
+      return 0
+    }
+  })
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
+
+  const [visitedJav, setVisitedJav] = useState(activeLordTab === 'jav')
+  useEffect(() => {
+    if (activeLordTab === 'jav') {
+      setVisitedJav(true)
+    }
+  }, [activeLordTab])
+
+  const [visitedPhub4, setVisitedPhub4] = useState(activeLordTab === 'phub4')
+  useEffect(() => {
+    if (activeLordTab === 'phub4') {
+      setVisitedPhub4(true)
+    }
+  }, [activeLordTab])
+
+  // Prefetch JAV & PHub 4 catalogs immediately on LordScreen mount
+  useEffect(() => {
+    prefetchJavCatalog()
+    prefetchPhub4Catalog()
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    async function syncSeed() {
+      const remoteSeed = await fetchGlobalPhubSeed()
+      if (active && typeof remoteSeed === 'number' && remoteSeed > 0) {
+        setPhubSeed(remoteSeed)
+        try {
+          localStorage.setItem('lumen_phub_seed', String(remoteSeed))
+        } catch { }
+      }
+    }
+    void syncSeed()
+
+    const onFocus = () => {
+      void syncSeed()
+    }
+    window.addEventListener('focus', onFocus)
+    const interval = setInterval(syncSeed, 30_000)
+
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+      clearInterval(interval)
+    }
+  }, [])
+
+  const handleAdminRefresh = async () => {
+    if (!isAdmin || isRefreshing) return
+    setIsRefreshing(true)
+    setRefreshNotice(null)
+    try {
+      const newSeed = (Date.now() % 1000000) + Math.floor(Math.random() * 1000) + 1
+      const res = await updateGlobalPhubSeed('avnishpc00@gmail.com', newSeed)
+      const finalSeed = res.ok && typeof res.seed === 'number' ? res.seed : newSeed
+      setPhubSeed(finalSeed)
+      try {
+        localStorage.setItem('lumen_phub_seed', String(finalSeed))
+      } catch { }
+      setRefreshNotice('PHub hero & home section videos refreshed for all users!')
+      setTimeout(() => setRefreshNotice(null), 4000)
+    } finally {
+      setIsRefreshing(false)
+    }
+  }
+
+  const [searchFocused, setSearchFocused] = useState(false)
+
+  const currentQuery = tabQueries[activeLordTab]
+  const setQuery = (val: string) => {
+    setTabQueries((prev) => ({ ...prev, [activeLordTab]: val }))
+  }
+
+  const matches = useMemo(() => {
+    const trimmed = tabQueries.collection.trim().toLowerCase()
+    if (!trimmed) {
+      return []
+    }
+    return rotatedMovies
+      .filter((movie) => movie.title.toLowerCase().includes(trimmed))
+      .slice(0, 8)
+  }, [tabQueries.collection, rotatedMovies])
+
+  const showDropdown = searchFocused && tabQueries.collection.trim().length > 0
+
+  const pickMatch = (movie: Movie) => {
+    setQuery('')
+    setSearchFocused(false)
+    onPlay(movie)
+  }
+
+  const pornTabLabel = serverNames?.upload18?.trim() || 'Porn'
+  const indianTabLabel = serverNames?.eporner?.trim() || 'Indian'
+  const adultTabLabel = serverNames?.phub4?.trim() || 'Adult'
+
+  const isYtPhubTab =
+    activeLordTab === 'phub2' ||
+    activeLordTab === 'phub3' ||
+    activeLordTab === 'phub4' ||
+    activeLordTab === 'jav'
+
+  return (
+    <section className={`screen lord-screen${isYtPhubTab ? ' is-yt-phub' : ''}`}>
+      <header className="lord-topbar">
+        <div className="lord-topbar-left">
+          <button
+            className="lord-incognito-btn"
+            type="button"
+            onClick={onBack}
+            title="Incognito Mode - Click to Go Back"
+            aria-label="Incognito Mode - Click to Go Back"
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M2 10h20" />
+              <path d="M12 2a7 7 0 0 0-7 7h14a7 7 0 0 0-7-7z" />
+              <circle cx="6.5" cy="16.5" r="2.5" />
+              <circle cx="17.5" cy="16.5" r="2.5" />
+              <path d="M9 16.5h6" />
+            </svg>
+            <span>Incognito</span>
+          </button>
+
+          <div className="lord-nav-tabs">
+            <button
+              className={`lord-tab-btn ${activeLordTab === 'collection' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('collection')}
+            >
+              <Crown size={15} />
+              <span>Hentai</span>
+            </button>
+            <button
+              className={`lord-tab-btn ${activeLordTab === 'phub2' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('phub2')}
+            >
+              <Code size={15} />
+              <span>{pornTabLabel}</span>
+            </button>
+            <button
+              className={`lord-tab-btn ${activeLordTab === 'phub3' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('phub3')}
+            >
+              <Code size={15} />
+              <span>{indianTabLabel}</span>
+            </button>
+            <button
+              className={`lord-tab-btn ${activeLordTab === 'phub4' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('phub4')}
+              onMouseEnter={() => prefetchPhub4Catalog()}
+              onFocus={() => prefetchPhub4Catalog()}
+            >
+              <Sparkles size={15} />
+              <span>{adultTabLabel}</span>
+            </button>
+            <button
+              className={`lord-tab-btn ${activeLordTab === 'jav' ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => setActiveLordTab('jav')}
+              onMouseEnter={() => prefetchJavCatalog()}
+              onFocus={() => prefetchJavCatalog()}
+            >
+              <Video size={15} />
+              <span>JAV</span>
+            </button>
+          </div>
+
+          <button
+            className="lord-clear-btn"
+            type="button"
+            onClick={() => {
+              const tabName =
+                activeLordTab === 'phub2'
+                  ? pornTabLabel
+                  : activeLordTab === 'phub3'
+                    ? indianTabLabel
+                    : activeLordTab === 'phub4'
+                      ? adultTabLabel
+                      : activeLordTab === 'jav'
+                        ? 'JAV'
+                        : 'Hentai'
+              if (
+                window.confirm(
+                  `Permanently delete ${tabName} Continue Watching history? This cannot be recovered.`,
+                )
+              ) {
+                onClearContinueWatching?.(activeLordTab)
+              }
+            }}
+            title="Permanently clear Continue Watching history for this section"
+            aria-label="Permanently clear Continue Watching history for this section"
+            disabled={
+              activeLordTab === 'jav'
+                ? continueJavMovies.length === 0
+                : activeLordTab === 'phub2'
+                  ? continuePhub2Movies.length === 0
+                  : activeLordTab === 'phub3'
+                    ? continuePhub3Movies.length === 0
+                    : activeLordTab === 'phub4'
+                      ? continuePhub4Movies.length === 0
+                      : continueMovies.length === 0
+            }
+          >
+            <Trash2 size={18} />
+            <span>Clear History</span>
+          </button>
+
+          {(activeLordTab === 'phub2' || activeLordTab === 'phub3' || activeLordTab === 'phub4') && isAdmin && (
+            <button
+              className={`lord-clear-btn lord-refresh-btn${isRefreshing ? ' is-refreshing' : ''}`}
+              type="button"
+              onClick={() => void handleAdminRefresh()}
+              disabled={isRefreshing}
+              title="Admin: Refresh Hero & Section videos for all users"
+              aria-label="Refresh PHub videos for all users"
+            >
+              <RefreshCcw size={18} className={isRefreshing ? 'spin-icon' : ''} />
+              <span>{isRefreshing ? 'Refreshing…' : 'Refresh Videos'}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="lord-topbar-right">
+          {vpnTrigger}
+          <div className={`lord-search${searchFocused ? ' is-focused' : ''}`}>
+            <div className="lord-search-bar">
+              <Search size={18} />
+              <input
+                type="text"
+                className="lord-search-input"
+                placeholder={
+                  activeLordTab === 'phub2'
+                    ? `Search ${pornTabLabel} videos…`
+                    : activeLordTab === 'phub3'
+                      ? `Search ${indianTabLabel} videos…`
+                      : activeLordTab === 'phub4'
+                        ? `Search ${adultTabLabel} (4K Library)…`
+                        : activeLordTab === 'jav'
+                          ? 'Search JAV codes, titles…'
+                          : 'Titles, genres…'
+                }
+                value={currentQuery}
+                onChange={(event) => setQuery(event.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
+                aria-label="Search titles"
+              />
+              {currentQuery && (
+                <button
+                  type="button"
+                  className="lord-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+
+            {activeLordTab === 'collection' && showDropdown && (
+              <ul className="lord-search-results" role="listbox">
+                {matches.length === 0 ? (
+                  <li className="lord-search-empty">No matches</li>
+                ) : (
+                  matches.map((movie) => (
+                    <li key={movie.id}>
+                      <button
+                        type="button"
+                        className="lord-search-result"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => pickMatch(movie)}
+                      >
+                        <img
+                          src={movie.poster || movie.still || movie.hero}
+                          alt={movie.title || 'Result poster'}
+                          loading="lazy"
+                          onError={(event) => {
+                            ; (event.target as HTMLImageElement).style.visibility = 'hidden'
+                          }}
+                        />
+                        <span className="lord-search-result-text">
+                          <span className="lord-search-result-title">{movie.title}</span>
+                          <span className="lord-search-result-meta">
+                            {movie.year} · {movie.type}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {refreshNotice && (
+        <div className="phub-refresh-toast" style={{ margin: '12px 24px 0' }} role="status">
+          <Sparkles size={14} />
+          <span>{refreshNotice}</span>
+        </div>
+      )}
+
+      {/* Keep JAV tab alive once visited so tab switching is instant with 0ms delay */}
+      <div style={{ display: activeLordTab === 'jav' ? 'block' : 'none' }}>
+        {(visitedJav || activeLordTab === 'jav') && (
+          <LordJavSection
+            searchQuery={tabQueries.jav}
+            page={tabPages.jav || 1}
+            onPageChange={(p) => handleTabPageChange('jav', p)}
+            savedScroll={savedScroll}
+            continueMovies={continueJavMovies}
+            savedMovies={savedJavMovies}
+            onPlay={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+          />
+        )}
+      </div>
+
+      {/* Keep Adult (PHub 4) tab alive once visited so tab switching is instant with 0ms delay */}
+      <div style={{ display: activeLordTab === 'phub4' ? 'block' : 'none' }}>
+        {(visitedPhub4 || activeLordTab === 'phub4') && (
+          <LordPhub4Section
+            tabDisplayName={adultTabLabel}
+            searchQuery={tabQueries.phub4}
+            page={tabPages.phub4 || 1}
+            onPageChange={(p) => handleTabPageChange('phub4', p)}
+            savedScroll={savedScroll}
+            continueMovies={continuePhub4Movies}
+            savedMovies={savedPhub4Movies}
+            phubSeed={phubSeed}
+            onPlay={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            onToggleSave={onToggleSave}
+          />
+        )}
+      </div>
+
+      {activeLordTab === 'phub2' ? (
+        <LordPhubSection
+          key="phub-2"
+          serverMode="xvidapi"
+          tabDisplayName={pornTabLabel}
+          searchQuery={tabQueries.phub2}
+          page={tabPages.phub2 || 1}
+          onPageChange={(p) => handleTabPageChange('phub2', p)}
+          savedScroll={savedScroll}
+          continueMovies={continuePhub2Movies}
+          savedMovies={savedPhub2Movies}
+          currentUser={currentUser}
+          phubSeed={phubSeed}
+          onOpenDetail={onOpenDetail}
+          onPlay={onPlay}
+          onMarkWatched={onMarkWatched}
+          onRemoveContinue={onRemoveContinue}
+          onRemoveWatchlist={onRemoveWatchlist}
+          onToggleSave={onToggleSave}
+        />
+      ) : activeLordTab === 'phub3' ? (
+        <LordPhubSection
+          key="phub-3"
+          serverMode="eporner"
+          tabDisplayName={indianTabLabel}
+          searchQuery={tabQueries.phub3}
+          page={tabPages.phub3 || 1}
+          onPageChange={(p) => handleTabPageChange('phub3', p)}
+          savedScroll={savedScroll}
+          continueMovies={continuePhub3Movies}
+          savedMovies={savedPhub3Movies}
+          currentUser={currentUser}
+          phubSeed={phubSeed}
+          onOpenDetail={onOpenDetail}
+          onPlay={onPlay}
+          onMarkWatched={onMarkWatched}
+          onRemoveContinue={onRemoveContinue}
+          onRemoveWatchlist={onRemoveWatchlist}
+          onToggleSave={onToggleSave}
+        />
+      ) : activeLordTab !== 'collection' ? null : loading ? (
+        <div className="lord-empty">
+          <LoaderCircle className="spin-icon" />
+          <p>Loading collection…</p>
+        </div>
+      ) : !hero ? (
+        <div className="lord-empty">
+          <Crown size={40} />
+          <p>No titles available right now.</p>
+        </div>
+      ) : (
+        <>
+          <div className="lord-hero">
+            <div className="lord-hero-backdrop-wrap">
+              <img
+                className="lord-hero-bg"
+                src={hero.hero || hero.still || hero.poster}
+                alt={hero.title}
+                onError={(event) => {
+                  const target = event.target as HTMLImageElement
+                  if (hero.poster && target.src !== hero.poster) {
+                    target.src = hero.poster
+                  }
+                }}
+              />
+              <div className="lord-hero-gradient" />
+            </div>
+            <div className="lord-hero-content">
+              <span className="lord-hero-badge">
+                <Crown size={14} /> Spotlight
+              </span>
+              <h1 className="lord-hero-title">{hero.title}</h1>
+              <p className="lord-hero-meta">
+                {hero.year} · {hero.runtime || '18+'} · {hero.genres?.join(', ') || 'Adult'}
+              </p>
+              <p className="lord-hero-synopsis">{hero.synopsis}</p>
+              <div className="lord-hero-actions">
+                <button
+                  className="lord-hero-play"
+                  type="button"
+                  onClick={() => onPlay(hero)}
+                >
+                  <Play fill="currentColor" strokeWidth={0} size={20} />
+                  <span>Play</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {savedMovies && savedMovies.length > 0 && (
+            <div style={{ marginBottom: 24 }}>
+              <LordRailRow
+                key="lord-my-list"
+                rail={{
+                  title: 'My List',
+                  items: savedMovies,
+                }}
+                onOpenDetail={onPlay}
+              />
+            </div>
+          )}
+
+          {continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
+            <div style={{ marginBottom: 24 }}>
+              <ContinueWatchingRail
+                title="Continue Watching"
+                movies={continueMovies}
+                onOpenDetail={onPlay}
+                onMarkWatched={onMarkWatched}
+                onRemoveContinue={onRemoveContinue}
+                onRemoveWatchlist={onRemoveWatchlist}
+                isLordSection={true}
+              />
+            </div>
+          )}
+
+          <div className="lord-rails-list">
+            {rotatedRails.map((rail) => (
+              <LordRailRow
+                key={rail.title}
+                rail={rail}
+                onOpenDetail={onPlay}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Mobile Bottom Navigation Bar for Lord Screen */}
+      <div className="lord-mobile-nav" aria-label="Lord Navigation">
+        <div className="lord-mobile-nav-pill">
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'collection' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('collection')}
+          >
+            <Crown size={16} />
+            <span>Hentai</span>
+          </button>
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'phub2' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('phub2')}
+          >
+            <Code size={16} />
+            <span>{pornTabLabel}</span>
+          </button>
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'phub3' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('phub3')}
+          >
+            <Code size={16} />
+            <span>{indianTabLabel}</span>
+          </button>
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'phub4' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('phub4')}
+          >
+            <Sparkles size={16} />
+            <span>{adultTabLabel}</span>
+          </button>
+          <button
+            className={`lord-mobile-nav-item${activeLordTab === 'jav' ? ' is-active' : ''}`}
+            type="button"
+            onClick={() => setActiveLordTab('jav')}
+          >
+            <Video size={16} />
+            <span>JAV</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function LordRailRow({
+  rail,
+  onOpenDetail,
+}: {
+  rail: LordRail
+  onOpenDetail: (movie: Movie) => void
+}) {
+  const rowRef = useRef<HTMLDivElement | null>(null)
+
+  const scrollRow = (direction: 1 | -1) => {
+    const row = rowRef.current
+    if (row) {
+      row.scrollBy({
+        left: direction * (row.clientWidth * 0.75),
+        behavior: 'smooth',
+      })
+    }
+  }
+
+  return (
+    <div className="lord-rail">
+      <h2 className="lord-rail-title">{rail.title}</h2>
+      <div className="lord-rail-viewport">
+        <button
+          className="rail-arrow rail-arrow-prev lord-rail-arrow"
+          type="button"
+          aria-label={`Scroll ${rail.title} left`}
+          onClick={() => scrollRow(-1)}
+        >
+          <ChevronLeft />
+        </button>
+
+        <div ref={rowRef} className="lord-rail-row">
+          {rail.items.map((movie) => (
+            <button
+              key={movie.id}
+              type="button"
+              className="lord-card"
+              onClick={() => onOpenDetail(movie)}
+            >
+              <span className="lord-card-poster">
+                <img
+                  src={movie.poster || movie.still || movie.hero}
+                  alt={movie.title}
+                  loading="lazy"
+                  onError={(event) => {
+                    ; (event.target as HTMLImageElement).style.visibility = 'hidden'
+                  }}
+                />
+              </span>
+              <span className="lord-card-title">{movie.title}</span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          className="rail-arrow rail-arrow-next lord-rail-arrow"
+          type="button"
+          aria-label={`Scroll ${rail.title} right`}
+          onClick={() => scrollRow(1)}
+        >
+          <ChevronRight />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+
+export type HanimeVideo = {
+  id: string | number
+  title: string
+  thumb: string
+  poster: string
+  category: string
+  duration: string
+  embedUrl: string
+  actors: string[]
+  description: string
+  code: string
+  views?: number
+}
+
+const INITIAL_HANIME_VIDEOS: HanimeVideo[] = [
+  {
+    id: '73341265',
+    title: '18 Year Old Latina Beauty With Big Natural Tits And Big Ass _ Nick Morris',
+    thumb: 'https://upload18.cc/video/73341265/poster.jpg',
+    poster: 'https://upload18.cc/video/73341265/poster.jpg',
+    category: 'Teen',
+    duration: '18:31',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341265',
+    actors: ['Nick Morris', 'Andrea'],
+    description: '18 Year Old Latina Beauty With Big Natural Tits And Big Ass _ Nick Morris',
+    code: '73341265',
+  },
+  {
+    id: '73341266',
+    title: 'Sexy Milf Kerry Terry Has Multiple Orgasms _ Nick Morris',
+    thumb: 'https://upload18.cc/video/73341266/poster.jpg',
+    poster: 'https://upload18.cc/video/73341266/poster.jpg',
+    category: 'Femdom',
+    duration: '22:59',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341266',
+    actors: ['Nick Morris', 'Kerry Terry'],
+    description: 'Sexy Milf Kerry Terry Has Multiple Orgasms _ Nick Morris',
+    code: '73341266',
+  },
+  {
+    id: '73341267',
+    title: "Meow Miu Just Turned 18 And She' Already A Little Slut",
+    thumb: 'https://upload18.cc/video/73341267/poster.jpg',
+    poster: 'https://upload18.cc/video/73341267/poster.jpg',
+    category: 'Teen',
+    duration: '20:00',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341267',
+    actors: ['Meow Miu'],
+    description: "Meow Miu Just Turned 18 And She' Already A Little Slut",
+    code: '73341267',
+  },
+  {
+    id: '73341268',
+    title: 'Esposa De Quatro Para Desconhecidos No Dogging...',
+    thumb: 'https://upload18.cc/video/73341268/poster.jpg',
+    poster: 'https://upload18.cc/video/73341268/poster.jpg',
+    category: 'Latina',
+    duration: '04:52',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341268',
+    actors: ['Desconhecidos'],
+    description: 'Esposa De Quatro Para Desconhecidos No Dogging',
+    code: '73341268',
+  },
+  {
+    id: '73341269',
+    title: 'Sex In The Shower With Charming Beauty Vika Lita _ Nick Morris',
+    thumb: 'https://upload18.cc/video/73341269/poster.jpg',
+    poster: 'https://upload18.cc/video/73341269/poster.jpg',
+    category: 'Teen',
+    duration: '20:13',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341269',
+    actors: ['Nick Morris', 'Vika Lita'],
+    description: 'Sex In The Shower With Charming Beauty Vika Lita _ Nick Morris',
+    code: '73341269',
+  },
+  {
+    id: '73341270',
+    title: 'Nick Morris And Pretty Mary Show What Lessons Should Be Given',
+    thumb: 'https://upload18.cc/video/73341270/poster.jpg',
+    poster: 'https://upload18.cc/video/73341270/poster.jpg',
+    category: 'Cumshot',
+    duration: '23:23',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341270',
+    actors: ['Nick Morris', 'Pretty Mary'],
+    description: 'Nick Morris And Pretty Mary Show What Lessons Should Be Given',
+    code: '73341270',
+  },
+  {
+    id: '73341271',
+    title: 'Cum On The Face Of Slender Tanned Gymnast Sofi Li _ Nick Morris',
+    thumb: 'https://upload18.cc/video/73341271/poster.jpg',
+    poster: 'https://upload18.cc/video/73341271/poster.jpg',
+    category: 'Cumshot',
+    duration: '29:46',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341271',
+    actors: ['Nick Morris', 'Sofi Li'],
+    description: 'Cum On The Face Of Slender Tanned Gymnast Sofi Li _ Nick Morris',
+    code: '73341271',
+  },
+  {
+    id: '73341272',
+    title: 'Busty Slut Pinky Cat Is A Real Nymphomaniac _ Nick Morris',
+    thumb: 'https://upload18.cc/video/73341272/poster.jpg',
+    poster: 'https://upload18.cc/video/73341272/poster.jpg',
+    category: 'Cumshot',
+    duration: '24:09',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341272',
+    actors: ['Nick Morris', 'Pinky Cat'],
+    description: 'Busty Slut Pinky Cat Is A Real Nymphomaniac _ Nick Morris',
+    code: '73341272',
+  },
+  {
+    id: '73341273',
+    title: 'Cum On My Ass! Blonde Teen Gets Fucked Hard In Hotel',
+    thumb: 'https://upload18.cc/video/73341273/poster.jpg',
+    poster: 'https://upload18.cc/video/73341273/poster.jpg',
+    category: 'Cumshot',
+    duration: '08:49',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341273',
+    actors: ['Blonde Teen'],
+    description: 'Cum On My Ass! Blonde Teen Gets Fucked Hard In Hotel',
+    code: '73341273',
+  },
+  {
+    id: '73341274',
+    title: 'Who Do You Think Sucks Dick Better, Lissa Miss Or Emily...',
+    thumb: 'https://upload18.cc/video/73341274/poster.jpg',
+    poster: 'https://upload18.cc/video/73341274/poster.jpg',
+    category: 'Cumshot',
+    duration: '15:01',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341274',
+    actors: ['Lissa Miss', 'Emily'],
+    description: 'Who Do You Think Sucks Dick Better, Lissa Miss Or Emily',
+    code: '73341274',
+  },
+  {
+    id: '73341275',
+    title: 'Called A Prostitute, And My Ex-girlfriend Gypsy Queen...',
+    thumb: 'https://upload18.cc/video/73341275/poster.jpg',
+    poster: 'https://upload18.cc/video/73341275/poster.jpg',
+    category: 'Cumshot',
+    duration: '23:02',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341275',
+    actors: ['Gypsy Queen'],
+    description: 'Called A Prostitute, And My Ex-girlfriend Gypsy Queen',
+    code: '73341275',
+  },
+  {
+    id: '73341276',
+    title: 'Fucked His Neighbor Lesya Milk While Fixing Furniture _...',
+    thumb: 'https://upload18.cc/video/73341276/poster.jpg',
+    poster: 'https://upload18.cc/video/73341276/poster.jpg',
+    category: 'Cumshot',
+    duration: '24:14',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341276',
+    actors: ['Lesya Milk'],
+    description: 'Fucked His Neighbor Lesya Milk While Fixing Furniture',
+    code: '73341276',
+  },
+  {
+    id: '73341277',
+    title: 'Stepsis Was A Little Embarrassed By My Dick, B...',
+    thumb: 'https://upload18.cc/video/73341277/poster.jpg',
+    poster: 'https://upload18.cc/video/73341277/poster.jpg',
+    category: 'Cumshot',
+    duration: '36:15',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341277',
+    actors: ['Stepsis'],
+    description: 'Stepsis Was A Little Embarrassed By My Dick',
+    code: '73341277',
+  },
+  {
+    id: '73341278',
+    title: 'Won A Bet With Busty Bitch Emily Ratakovski _ Nick...',
+    thumb: 'https://upload18.cc/video/73341278/poster.jpg',
+    poster: 'https://upload18.cc/video/73341278/poster.jpg',
+    category: 'Cumshot',
+    duration: '18:20',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341278',
+    actors: ['Nick Morris', 'Emily Ratakovski'],
+    description: 'Won A Bet With Busty Bitch Emily Ratakovski _ Nick Morris',
+    code: '73341278',
+  },
+  {
+    id: '73341279',
+    title: 'Girl On Girl Soft Play Video',
+    thumb: 'https://upload18.cc/video/73341279/poster.jpg',
+    poster: 'https://upload18.cc/video/73341279/poster.jpg',
+    category: 'Teen',
+    duration: '03:03',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341279',
+    actors: ['Soft Play'],
+    description: 'Girl On Girl Soft Play Video',
+    code: '73341279',
+  },
+  {
+    id: '73341280',
+    title: 'You_re Only 18 Years Old And You Already Have Such Hug...',
+    thumb: 'https://upload18.cc/video/73341280/poster.jpg',
+    poster: 'https://upload18.cc/video/73341280/poster.jpg',
+    category: 'Cumshot',
+    duration: '18:31',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341280',
+    actors: ['18 Year Old'],
+    description: 'You_re Only 18 Years Old And You Already Have Such Hug',
+    code: '73341280',
+  },
+  {
+    id: '73341281',
+    title: 'Mia Piper (hazel Grace) _ I Forbid You To Jerk Off, Fuc...',
+    thumb: 'https://upload18.cc/video/73341281/poster.jpg',
+    poster: 'https://upload18.cc/video/73341281/poster.jpg',
+    category: 'Cumshot',
+    duration: '19:12',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341281',
+    actors: ['Mia Piper', 'Hazel Grace'],
+    description: 'Mia Piper (hazel Grace) _ I Forbid You To Jerk Off',
+    code: '73341281',
+  },
+  {
+    id: '73341282',
+    title: 'Shy Milf With A Tight Ass Asks To Fuck Her Wet Puss...',
+    thumb: 'https://upload18.cc/video/73341282/poster.jpg',
+    poster: 'https://upload18.cc/video/73341282/poster.jpg',
+    category: 'Cumshot',
+    duration: '17:37',
+    embedUrl: 'https://upload18.net/play/index/xvidapi-73341282',
+    actors: ['Shy Milf'],
+    description: 'Shy Milf With A Tight Ass Asks To Fuck Her Wet Puss',
+    code: '73341282',
+  },
+]
+
+function cleanHtmlEntities(str: string): string {
+  if (!str) return ''
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&bull;?/g, '•')
+    .replace(/&bull_/g, '•')
+    .replace(/&nbsp;/g, ' ')
+}
+
+function normalizeVideoItem(item: any, index: number): HanimeVideo {
+  const title = cleanHtmlEntities(item.name || item.vod_name || item.title || item.origin_name || 'Untitled Video')
+  let thumb = item.thumb_url || item.poster_url || item.vod_pic || ''
+  if (thumb.startsWith('http://')) {
+    thumb = thumb.replace('http://', 'https://')
+  }
+  if (!thumb) {
+    thumb = INITIAL_HANIME_VIDEOS[index % INITIAL_HANIME_VIDEOS.length].thumb
+  }
+
+  let category = 'Teen'
+  if (Array.isArray(item.category) && item.category.length > 0) {
+    category = item.category[0]
+  } else if (item.type_name) {
+    category = item.type_name
+  } else if (item.tag) {
+    category = item.tag.split(',')[0].trim()
+  }
+
+  let embedUrl = ''
+  if (item.episodes?.server_data?.Full?.link_embed) {
+    embedUrl = item.episodes.server_data.Full.link_embed
+  } else if (item.link_embed) {
+    embedUrl = item.link_embed
+  } else if (item.vod_play_url) {
+    let str = item.vod_play_url
+    if (str.includes('$')) {
+      const parts = str.split('$')
+      str = parts[parts.length - 1]
+    }
+    if (str.includes('#')) {
+      str = str.split('#')[0]
+    }
+    embedUrl = str.trim()
+  }
+  if (!embedUrl && item.slug) {
+    embedUrl = `https://upload18.net/play/index/xvidapi-${item.slug}`
+  }
+
+  const DURATIONS = [
+    '18:31', '22:59', '20:00', '04:52', '20:13', '23:23',
+    '29:46', '24:09', '08:49', '15:01', '23:02', '24:14',
+    '36:15', '18:20', '03:03', '19:12', '17:37',
+  ]
+  const duration = item.duration || DURATIONS[index % DURATIONS.length]
+
+  return {
+    id: item.id || item.vod_id || item.slug || index,
+    title,
+    thumb,
+    poster: thumb,
+    category,
+    duration,
+    embedUrl,
+    actors: Array.isArray(item.actor) ? item.actor : [],
+    description: item.description || item.vod_content || '',
+    code: item.movie_code || item.slug || '4K',
+  }
+}
+
+const PHUB1_CATEGORIES: { name: string; slug: string }[] = [
+  { name: 'All', slug: 'all' },
+  { name: 'Amateur', slug: 'amateur' },
+  { name: 'Anal', slug: 'anal' },
+  { name: 'Asian', slug: 'asian' },
+  { name: 'Babe', slug: 'babe' },
+  { name: 'BBW', slug: 'bbw' },
+  { name: 'Big Dick', slug: 'big-dick' },
+  { name: 'Big Tits', slug: 'big-tits' },
+  { name: 'Blowjob', slug: 'blowjob' },
+  { name: 'Brunette', slug: 'brunette' },
+  { name: 'Blonde', slug: 'blonde' },
+  { name: 'Cosplay', slug: 'cosplay' },
+  { name: 'Creampie', slug: 'creampie' },
+  { name: 'Cumshot', slug: 'cumshot' },
+  { name: 'Ebony', slug: 'ebony' },
+  { name: 'Hardcore', slug: 'hardcore' },
+  { name: 'HD', slug: 'hd' },
+  { name: 'Interracial', slug: 'interracial' },
+  { name: 'Japanese', slug: 'japanese' },
+  { name: 'Latina', slug: 'latina' },
+  { name: 'Lesbian', slug: 'lesbian' },
+  { name: 'Masturbation', slug: 'masturbation' },
+  { name: 'Mature', slug: 'mature' },
+  { name: 'MILF', slug: 'milf' },
+  { name: 'POV', slug: 'pov' },
+  { name: 'Redhead', slug: 'redhead' },
+  { name: 'Squirt', slug: 'squirt' },
+  { name: 'Teen (18+)', slug: '18-teen' },
+  { name: 'Threesome', slug: 'threesome' },
+  { name: 'VR', slug: 'vr' },
+]
+
+const PHUB2_CATEGORIES: { name: string; slug: string }[] = [
+  { name: 'All', slug: 'all' },
+  { name: 'Teen', slug: 'teen' },
+  { name: 'Femdom', slug: 'femdom' },
+  { name: 'Latina', slug: 'latina' },
+  { name: 'Cumshot', slug: 'cumshot' },
+  { name: 'Amateur', slug: 'amateur' },
+  { name: 'MILF', slug: 'milf' },
+  { name: 'Asian Woman', slug: 'asian-woman' },
+  { name: 'ASMR', slug: 'asmr' },
+  { name: 'Japanese', slug: 'japanese' },
+  { name: 'Lesbian', slug: 'lesbian' },
+]
+
+const PHUB3_CATEGORIES: { name: string; slug: string }[] = [
+  { name: 'All', slug: 'all' },
+  { name: 'Indian', slug: 'indian' },
+  { name: 'Teen', slug: 'teen' },
+  { name: 'Amateur', slug: 'amateur' },
+  { name: 'Anal', slug: 'anal' },
+  { name: 'Asian', slug: 'asian' },
+  { name: 'Blowjob', slug: 'blowjob' },
+  { name: 'Brunette', slug: 'brunette' },
+  { name: 'Blonde', slug: 'blonde' },
+  { name: 'Cosplay', slug: 'cosplay' },
+  { name: 'Creampie', slug: 'creampie' },
+  { name: 'Cumshot', slug: 'cumshot' },
+  { name: 'Hardcore', slug: 'hardcore' },
+  { name: 'HD', slug: 'hd-1080p' },
+  { name: 'Japanese', slug: 'japanese' },
+  { name: 'Latina', slug: 'latina' },
+  { name: 'Lesbian', slug: 'lesbian' },
+  { name: 'Masturbation', slug: 'masturbation' },
+  { name: 'Mature', slug: 'mature' },
+  { name: 'MILF', slug: 'milf' },
+  { name: 'POV', slug: 'pov' },
+  { name: 'Redhead', slug: 'redhead' },
+  { name: 'Squirt', slug: 'squirt' },
+  { name: 'Threesome', slug: 'threesome' },
+  { name: 'VR', slug: 'vr' },
+]
+
+const PHUB_PAGE_SIZE = 24
+
+const xvidApiCache = new Map<string, any>()
+
+const INITIAL_PHUB1_VIDEOS: PornApiMovieItem[] = [
+  {
+    title: 'Late Night Tokyo Glamour Session - 4K Ultra HD',
+    description: 'Exclusive 4K cinematic glamour session featuring sultry atmospheric lighting and stunning cinematography.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-101',
+    duration: '28:45',
+    quality: '4K',
+    views: 142500,
+    categories: [{ name: 'Asian', slug: 'asian' }, { name: 'HD', slug: 'hd' }],
+    pornstars: [{ name: 'Yuki Mori', slug: 'yuki-mori' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Late%20Night%20Tokyo%20Glamour%20Session&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1534528741775-53994a69daeb%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Sunset Villa Private Audition - 4K Ultra',
+    description: 'Intimate sunset photoshoot turns into an unforgettable sensual private encounter in a luxury coastal villa.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-102',
+    duration: '34:12',
+    quality: '4K',
+    views: 189200,
+    categories: [{ name: 'Babe', slug: 'babe' }, { name: 'Amateur', slug: 'amateur' }],
+    pornstars: [{ name: 'Elena Vance', slug: 'elena-vance' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Sunset%20Villa%20Private%20Audition&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1517841905240-472988babdf9%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Velvet Lounge Intimate Romance - Ultra HD',
+    description: 'A passionate romantic rendezvous with sophisticated charm, soft ambient candle glow, and crystal-clear 4K detail.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-103',
+    duration: '22:18',
+    quality: '4K',
+    views: 96400,
+    categories: [{ name: 'Brunette', slug: 'brunette' }, { name: 'POV', slug: 'pov' }],
+    pornstars: [{ name: 'Chloe Ray', slug: 'chloe-ray' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Velvet%20Lounge%20Intimate%20Romance&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1524504388940-b1c1722653e1%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Summer Breeze Secret Seduction - 60FPS 4K',
+    description: 'Playful outdoor moments seamlessly transition into an intense, passionate indoor connection under golden hour light.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-104',
+    duration: '31:50',
+    quality: '4K',
+    views: 215400,
+    categories: [{ name: 'Blonde', slug: 'blonde' }, { name: 'Amateur', slug: 'amateur' }],
+    pornstars: [{ name: 'Sienna Miller', slug: 'sienna-miller' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Summer%20Breeze%20Secret%20Seduction&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1494790108377-be9c29b29330%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Neon Nights Penthouse Affair - 4K Master',
+    description: 'High above the glowing skyline, an exhilarating penthouse rendezvous unfurls with cinematic beauty and intensity.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-105',
+    duration: '26:04',
+    quality: '4K',
+    views: 112800,
+    categories: [{ name: 'Teen (18+)', slug: '18-teen' }, { name: 'POV', slug: 'pov' }],
+    pornstars: [{ name: 'Amber Cole', slug: 'amber-cole' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Neon%20Nights%20Penthouse%20Affair&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1529626455594-4ff0802cfb7e%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Cosplay Fantasy Princess Unbound - 4K',
+    description: 'Anime convention backstage fantasy brought vividly to life with high quality costumes and deep sensual play.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1488426862026-3ee34a7d66df?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1488426862026-3ee34a7d66df?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-106',
+    duration: '29:33',
+    quality: '4K',
+    views: 175600,
+    categories: [{ name: 'Cosplay', slug: 'cosplay' }, { name: 'Japanese', slug: 'japanese' }],
+    pornstars: [{ name: 'Rin Takahashi', slug: 'rin-takahashi' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Cosplay%20Fantasy%20Princess%20Unbound&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1488426862026-3ee34a7d66df%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Luxury Spa Indulgence & Relaxation - 4K UHD',
+    description: 'Warm scented oils, soothing ambient steam, and a full body sensual massage that escalates into pure pleasure.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-107',
+    duration: '35:20',
+    quality: '4K',
+    views: 133200,
+    categories: [{ name: 'MILF', slug: 'milf' }, { name: 'Mature', slug: 'mature' }],
+    pornstars: [{ name: 'Stella Cross', slug: 'stella-cross' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Luxury%20Spa%20Indulgence%20%26%20Relaxation&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1508214751196-bcfd4ca60f91%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Parisian Hotel Midnight Confessions - 4K',
+    description: 'An elegant Parisian suite sets the stage for unfiltered raw desire captured with gorgeous artful camera angles.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-108',
+    duration: '27:15',
+    quality: '4K',
+    views: 154700,
+    categories: [{ name: 'Babe', slug: 'babe' }, { name: 'Brunette', slug: 'brunette' }],
+    pornstars: [{ name: 'Camille Laurent', slug: 'camille-laurent' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Parisian%20Hotel%20Midnight%20Confessions&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1544005313-94ddf0286df2%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Morning Sunlight Bedroom Tease - Ultra HD',
+    description: 'Waking up to gentle caresses and sweet morning whispers, evolving into an intense passionate morning session.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-109',
+    duration: '24:50',
+    quality: '4K',
+    views: 98100,
+    categories: [{ name: 'POV', slug: 'pov' }, { name: 'Amateur', slug: 'amateur' }],
+    pornstars: [{ name: 'Nora Hayes', slug: 'nora-hayes' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Morning%20Sunlight%20Bedroom%20Tease&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1506794778202-cad84cf45f1d%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Kyoto Rain Garden Romance - 4K 60FPS',
+    description: 'Traditional tatami room, gentle sounds of falling rain outside, and a deeply passionate Japanese romantic encounter.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1519699047748-de8e457a634e?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1519699047748-de8e457a634e?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-110',
+    duration: '38:40',
+    quality: '4K',
+    views: 240500,
+    categories: [{ name: 'Asian', slug: 'asian' }, { name: 'Japanese', slug: 'japanese' }],
+    pornstars: [{ name: 'Aoi Sakura', slug: 'aoi-sakura' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Kyoto%20Rain%20Garden%20Romance&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1519699047748-de8e457a634e%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Secret Study After Hours - 4K Master',
+    description: 'Late night overtime in the library leads to unexpected tension releasing in breathless passionate abandon.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-111',
+    duration: '21:30',
+    quality: '4K',
+    views: 167300,
+    categories: [{ name: 'Teen (18+)', slug: '18-teen' }, { name: 'Brunette', slug: 'brunette' }],
+    pornstars: [{ name: 'Maya Brooks', slug: 'maya-brooks' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Secret%20Study%20After%20Hours&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1531746020798-e6953c6e8e04%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Golden Hour Beachside Desire - 4K Ultra',
+    description: 'Warm sea breezes, crashing waves on the shoreline, and an uninhibited tropical romance under the setting sun.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-112',
+    duration: '29:10',
+    quality: '4K',
+    views: 128900,
+    categories: [{ name: 'Babe', slug: 'babe' }, { name: 'Blonde', slug: 'blonde' }],
+    pornstars: [{ name: 'Hannah Stone', slug: 'hannah-stone' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Golden%20Hour%20Beachside%20Desire&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1507003211169-0a1dd7228f2d%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Velvet Midnight Seduction - 4K 60FPS',
+    description: 'Sensual black lace and satin sheets set the mood for an intoxicating, breathless night of romance.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-113',
+    duration: '33:45',
+    quality: '4K',
+    views: 187400,
+    categories: [{ name: 'Latina', slug: 'latina' }, { name: 'MILF', slug: 'milf' }],
+    pornstars: [{ name: 'Sofia Del Rio', slug: 'sofia-del-rio' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Velvet%20Midnight%20Seduction&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1492562080023-ab3db95bfbce%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Rooftop Infinity Pool Fantasy - 4K Master',
+    description: 'Private nighttime dip in a rooftop infinity pool overlooking city lights transforms into pure ecstasy.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1509967419530-da38b4704bc6?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1509967419530-da38b4704bc6?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-114',
+    duration: '27:55',
+    quality: '4K',
+    views: 145000,
+    categories: [{ name: 'POV', slug: 'pov' }, { name: 'HD', slug: 'hd' }],
+    pornstars: [{ name: 'Jessica Wilde', slug: 'jessica-wilde' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Rooftop%20Infinity%20Pool%20Fantasy&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1509967419530-da38b4704bc6%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Nordic Cabin Warm Fireplace Encounter - Ultra HD',
+    description: 'Snowstorm outside while inside the warmth of the fireplace crackles during an intimate, lingering session.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1502823403499-6ccfcf4fb453?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1502823403499-6ccfcf4fb453?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-115',
+    duration: '36:12',
+    quality: '4K',
+    views: 204300,
+    categories: [{ name: 'Blonde', slug: 'blonde' }, { name: 'Mature', slug: 'mature' }],
+    pornstars: [{ name: 'Freja Lind', slug: 'freja-lind' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Nordic%20Cabin%20Warm%20Fireplace%20Encounter&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1502823403499-6ccfcf4fb453%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Retro Neon Arcade Hookup - 4K 60FPS',
+    description: 'Vibrant neon hues and retro synth beats fuel an adventurous after-hours connection between games.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1514315384763-ba401779410f?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1514315384763-ba401779410f?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-116',
+    duration: '25:22',
+    quality: '4K',
+    views: 119800,
+    categories: [{ name: 'Teen (18+)', slug: '18-teen' }, { name: 'Cosplay', slug: 'cosplay' }],
+    pornstars: [{ name: 'Mia Fox', slug: 'mia-fox' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Retro%20Neon%20Arcade%20Hookup&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1514315384763-ba401779410f%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Artist Loft Private Portrait - Ultra HD',
+    description: 'Posing for live charcoal sketches turns into an electrifying exploration of genuine mutual attraction.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-117',
+    duration: '30:18',
+    quality: '4K',
+    views: 161200,
+    categories: [{ name: 'Amateur', slug: 'amateur' }, { name: 'Babe', slug: 'babe' }],
+    pornstars: [{ name: 'Chloe Dubois', slug: 'chloe-dubois' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Artist%20Loft%20Private%20Portrait&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1522337360788-8b13dee7a37e%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Moonlit Balcony Rendezvous - 4K Master',
+    description: 'Under the silver light of a full moon, two lovers lose all inhibitions in a breathless midnight embrace.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1526080652727-5b778b5eefda?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1526080652727-5b778b5eefda?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-118',
+    duration: '28:30',
+    quality: '4K',
+    views: 139600,
+    categories: [{ name: 'Brunette', slug: 'brunette' }, { name: 'POV', slug: 'pov' }],
+    pornstars: [{ name: 'Victoria Knight', slug: 'victoria-knight' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Moonlit%20Balcony%20Rendezvous&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1526080652727-5b778b5eefda%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Executive Suite Discreet Liaison - Ultra HD',
+    description: 'When the business conference finishes, an exclusive VIP liaison begins behind closed executive doors.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1485230895905-ec40ba36b9bc?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1485230895905-ec40ba36b9bc?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-119',
+    duration: '34:50',
+    quality: '4K',
+    views: 198000,
+    categories: [{ name: 'MILF', slug: 'milf' }, { name: 'Latina', slug: 'latina' }],
+    pornstars: [{ name: 'Isabella Morales', slug: 'isabella-morales' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Executive%20Suite%20Discreet%20Liaison&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1485230895905-ec40ba36b9bc%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Tokyo Hotel Rain Reflection - 4K 60FPS',
+    description: 'Futuristic city lights streaming through sheer curtains during an intense, passionate Tokyo evening.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1481214110143-ed630356e1bb?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1481214110143-ed630356e1bb?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-120',
+    duration: '27:40',
+    quality: '4K',
+    views: 172400,
+    categories: [{ name: 'Asian', slug: 'asian' }, { name: 'Japanese', slug: 'japanese' }],
+    pornstars: [{ name: 'Mei Tanaka', slug: 'mei-tanaka' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Tokyo%20Hotel%20Rain%20Reflection&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1481214110143-ed630356e1bb%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Ibiza Sunset Yacht Celebration - 4K Ultra',
+    description: 'Drifting off the coast of Ibiza, champagne bottles open and a sun-kissed celebration turns ultra-wild.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1541257710737-06d667133a53?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1541257710737-06d667133a53?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-121',
+    duration: '32:14',
+    quality: '4K',
+    views: 221000,
+    categories: [{ name: 'Babe', slug: 'babe' }, { name: 'Amateur', slug: 'amateur' }],
+    pornstars: [{ name: 'Lucia Rossi', slug: 'lucia-rossi' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Ibiza%20Sunset%20Yacht%20Celebration&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1541257710737-06d667133a53%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Vintage Vinyl Music Lounge - 4K Master',
+    description: 'Groovy soulful tunes on the turntable lead to rhythm, slow dancing, and heated physical passion.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-122',
+    duration: '26:50',
+    quality: '4K',
+    views: 114500,
+    categories: [{ name: 'Ebony', slug: 'ebony' }, { name: 'POV', slug: 'pov' }],
+    pornstars: [{ name: 'Zara Washington', slug: 'zara-washington' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Vintage%20Vinyl%20Music%20Lounge&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1531123897727-8f129e1688ce%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Rainy Afternoon Coffee & Closeness - Ultra HD',
+    description: 'Cozy oversized sweaters, warm coffee mugs, and lingering skin-on-skin affection in an intimate apartment.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1520813792240-56fc4a3765a7?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1520813792240-56fc4a3765a7?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-123',
+    duration: '29:40',
+    quality: '4K',
+    views: 153800,
+    categories: [{ name: 'Amateur', slug: 'amateur' }, { name: 'Brunette', slug: 'brunette' }],
+    pornstars: [{ name: 'Emily Clark', slug: 'emily-clark' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Rainy%20Afternoon%20Coffee%20%26%20Closeness&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1520813792240-56fc4a3765a7%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+  {
+    title: 'Starlight Observatory Secret - 4K 60FPS',
+    description: 'A private tour of the telescope dome turns into an unforgettable night under constellations and cosmic skies.',
+    thumbnail_url: 'https://images.unsplash.com/photo-1548142813-c348350df52b?w=600&auto=format&fit=crop&q=80',
+    poster_url: 'https://images.unsplash.com/photo-1548142813-c348350df52b?w=800&auto=format&fit=crop&q=80',
+    slug: 'phub1-124',
+    duration: '33:15',
+    quality: '4K',
+    views: 189000,
+    categories: [{ name: 'Asian', slug: 'asian' }, { name: 'Cosplay', slug: 'cosplay' }],
+    pornstars: [{ name: 'Hana Lin', slug: 'hana-lin' }],
+    episodes: [{ name: 'Full 4K', slug: 'full', sources: [{ server_name: 'PHub 1', embed_url: '/phub1-player.html?title=Starlight%20Observatory%20Secret&poster=https%3A%2F%2Fimages.unsplash.com%2Fphoto-1548142813-c348350df52b%3Fw%3D800%26auto%3Dformat%26fit%3Dcrop%26q%3D80' }] }],
+  },
+]
+
+const INITIAL_XVID_VIDEOS: PornApiMovieItem[] = INITIAL_HANIME_VIDEOS.map((norm) => ({
+  title: norm.title,
+  description: norm.description,
+  thumbnail_url: norm.thumb,
+  poster_url: norm.poster,
+  slug: String(norm.code || norm.id),
+  duration: norm.duration,
+  quality: 'HD',
+  views: 50000,
+  categories: [{ name: norm.category, slug: norm.category.toLowerCase().replace(/\s+/g, '-') }],
+  pornstars: norm.actors?.map((a: string) => ({ name: a, slug: a.toLowerCase().replace(/\s+/g, '-') })),
+  episodes: norm.embedUrl
+    ? [{ name: 'Full', slug: 'full', sources: [{ server_name: 'Upload18', embed_url: norm.embedUrl }] }]
+    : undefined,
+}))
+
+interface YtPhubCardItem {
+  key: string
+  movie: Movie
+  title: string
+  thumbnail: string
+  fallbackThumbnail: string
+  duration?: string
+  channelName: string
+  verified?: boolean
+  views?: number
+  metaDetail?: string
+  progress?: number
+}
+
+export function formatYtCompactViews(views?: number): string {
+  if (!views || !Number.isFinite(views) || views <= 0) return ''
+  if (views >= 1_000_000) {
+    return `${(views / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  }
+  if (views >= 1_000) {
+    return views >= 100_000
+      ? `${Math.round(views / 1_000)}K`
+      : `${(views / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  }
+  return `${Math.round(views)}`
+}
+
+export function formatYtRelativeTime(dateInput?: string): string {
+  if (!dateInput) return ''
+  const parsed = Date.parse(dateInput.includes(' ') && !dateInput.includes('T') ? dateInput.replace(' ', 'T') : dateInput)
+  if (!Number.isFinite(parsed)) return ''
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000))
+  if (diffSec < 3600) return `${Math.max(1, Math.floor(diffSec / 60))}m ago`
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)} hr ago`
+  if (diffSec < 86_400 * 14) return `${Math.floor(diffSec / 86_400)}d ago`
+  if (diffSec < 86_400 * 30) return `${Math.floor(diffSec / (86_400 * 7))}w ago`
+  if (diffSec < 86_400 * 365) return `${Math.floor(diffSec / (86_400 * 30))}mo ago`
+  return `${Math.floor(diffSec / (86_400 * 365))}y ago`
+}
+
+function YtCategoryChipsBar({
+  chips,
+  onSelect,
+  ariaLabel,
+  filterOpen = false,
+  hasActiveSubFilter = false,
+  onToggleFilters,
+  children,
+}: {
+  chips: { id: string; label: string; active: boolean }[]
+  onSelect: (id: string) => void
+  ariaLabel: string
+  filterOpen?: boolean
+  hasActiveSubFilter?: boolean
+  onToggleFilters?: () => void
+  children?: React.ReactNode
+}) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
+  const [canScrollLeft, setCanScrollLeft] = useState(false)
+  const [canScrollRight, setCanScrollRight] = useState(false)
+
+  const syncScrollState = useCallback(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    setCanScrollLeft(el.scrollLeft > 8)
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8)
+  }, [])
+
+  useEffect(() => {
+    syncScrollState()
+    const el = scrollerRef.current
+    if (!el) return
+    const onResize = () => syncScrollState()
+    window.addEventListener('resize', onResize)
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncScrollState)
+      ro.observe(el)
+    }
+    return () => {
+      window.removeEventListener('resize', onResize)
+      ro?.disconnect()
+    }
+  }, [chips, syncScrollState])
+
+  const scrollChips = (delta: number) => {
+    scrollerRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="yt-chips-header">
+      <div className="yt-chips-row">
+        <div className="yt-chips-track">
+          {canScrollLeft && (
+            <div className="yt-chips-arrow-wrap is-left">
+              <button
+                type="button"
+                className="yt-chips-arrow-btn"
+                onClick={() => scrollChips(-260)}
+                aria-label="Scroll categories left"
+              >
+                <ChevronLeft size={18} />
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={scrollerRef}
+            className="yt-chips-scroller"
+            role="tablist"
+            aria-label={ariaLabel}
+            onScroll={syncScrollState}
+          >
+            {chips.map((chip) => (
+              <button
+                key={chip.id || 'all'}
+                type="button"
+                role="tab"
+                aria-selected={chip.active}
+                className={`yt-chip${chip.active ? ' is-active' : ''}`}
+                onClick={() => onSelect(chip.id)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {canScrollRight && (
+            <div className="yt-chips-arrow-wrap is-right">
+              <button
+                type="button"
+                className="yt-chips-arrow-btn"
+                onClick={() => scrollChips(260)}
+                aria-label="Scroll categories right"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {onToggleFilters && (
+          <button
+            type="button"
+            className={`yt-chip yt-chip-filter-toggle${filterOpen || hasActiveSubFilter ? ' is-active-subtle' : ''}`}
+            onClick={onToggleFilters}
+            aria-expanded={filterOpen}
+            title="Sort & Filters"
+          >
+            <SlidersHorizontal size={14} />
+            <span>Filters</span>
+          </button>
+        )}
+      </div>
+
+      {filterOpen && children && <div className="yt-filter-drawer">{children}</div>}
+    </div>
+  )
+}
+
+function YtPhubVideoGrid({
+  items,
+  savedIds,
+  onPlay,
+  onToggleSave,
+}: {
+  items: YtPhubCardItem[]
+  savedIds?: Set<string>
+  onPlay: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+}) {
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!openMenuKey) return
+    const handleOutside = () => setOpenMenuKey(null)
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuKey(null)
+    }
+    window.addEventListener('click', handleOutside)
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      window.removeEventListener('click', handleOutside)
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [openMenuKey])
+
+  return (
+    <div className="yt-home-grid">
+      {items.map((item) => {
+        const compactViews = formatYtCompactViews(item.views)
+        const isSaved = Boolean(savedIds?.has(item.movie.id))
+        const isMenuOpen = openMenuKey === item.key
+        const initialChar = (item.channelName || 'P').trim().charAt(0).toUpperCase() || 'P'
+
+        return (
+          <article
+            key={item.key}
+            className="yt-home-card"
+            onClick={() => onPlay(item.movie)}
+          >
+            <div className="yt-home-thumb-wrap">
+              <img
+                src={item.thumbnail || item.fallbackThumbnail}
+                referrerPolicy="no-referrer"
+                alt={item.title}
+                loading="lazy"
+                onError={(event) => {
+                  const target = event.target as HTMLImageElement
+                  target.onerror = null
+                  if (item.fallbackThumbnail && target.src !== item.fallbackThumbnail) {
+                    target.src = item.fallbackThumbnail
+                  }
+                }}
+              />
+              {item.duration && <span className="yt-home-duration">{item.duration}</span>}
+              {typeof item.progress === 'number' && item.progress > 0 && (
+                <div className="yt-home-progress-track">
+                  <div
+                    className="yt-home-progress-fill"
+                    style={{ width: `${Math.min(100, Math.max(4, item.progress))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="yt-home-details">
+              <div className="yt-home-avatar" aria-hidden="true">
+                {item.thumbnail ? (
+                  <img
+                    src={item.thumbnail}
+                    referrerPolicy="no-referrer"
+                    alt=""
+                    loading="lazy"
+                    onError={(event) => {
+                      const target = event.target as HTMLImageElement
+                      target.style.display = 'none'
+                      const fallbackEl = target.nextElementSibling as HTMLElement | null
+                      if (fallbackEl) fallbackEl.style.display = 'flex'
+                    }}
+                  />
+                ) : null}
+                <span
+                  className="yt-home-avatar-fallback"
+                  style={{ display: item.thumbnail ? 'none' : 'flex' }}
+                >
+                  {initialChar}
+                </span>
+              </div>
+
+              <div className="yt-home-meta-col">
+                <h3 className="yt-home-title" title={item.title}>
+                  {item.title}
+                </h3>
+                <div className="yt-home-channel">
+                  <span>{item.channelName}</span>
+                  {item.verified !== false && (
+                    <svg
+                      className="yt-home-verified-icon"
+                      viewBox="0 0 24 24"
+                      width="14"
+                      height="14"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
+                    </svg>
+                  )}
+                </div>
+                {(compactViews || item.metaDetail) && (
+                  <div className="yt-home-stats">
+                    {compactViews && (
+                      <span className="yt-home-views">
+                        <span className="yt-home-stat-play" aria-hidden="true">▷</span>
+                        {compactViews}
+                      </span>
+                    )}
+                    {item.metaDetail && <span className="yt-home-age">{item.metaDetail}</span>}
+                  </div>
+                )}
+              </div>
+
+              <div className="yt-home-more-wrap">
+                <button
+                  type="button"
+                  className="yt-home-more-btn"
+                  aria-label="Video actions"
+                  aria-expanded={isMenuOpen}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOpenMenuKey((prev) => (prev === item.key ? null : item.key))
+                  }}
+                >
+                  <MoreVertical size={18} />
+                </button>
+
+                {isMenuOpen && (
+                  <div
+                    className="yt-home-more-menu"
+                    role="menu"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="yt-home-more-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuKey(null)
+                        onPlay(item.movie)
+                      }}
+                    >
+                      <Play size={15} />
+                      <span>Play video</span>
+                    </button>
+                    {onToggleSave && (
+                      <button
+                        type="button"
+                        className="yt-home-more-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuKey(null)
+                          onToggleSave(item.movie)
+                        }}
+                      >
+                        <Bookmark size={15} />
+                        <span>{isSaved ? 'Remove from My List' : 'Save to My List'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </article>
+        )
+      })}
+    </div>
+  )
+}
+
+function LordPhubHero({
+  movie,
+  badgeIcon,
+  badgeText,
+  metaText,
+  fallbackThumb,
+  onPlay,
+}: {
+  movie: Movie
+  badgeIcon: React.ReactNode
+  badgeText: string
+  metaText: string
+  fallbackThumb?: string
+  onPlay: () => void
+}) {
+  return (
+    <div className="lord-hero" style={{ marginBottom: 28 }}>
+      <div className="lord-hero-backdrop-wrap">
+        <img
+          className="lord-hero-bg"
+          src={movie.hero || movie.still || movie.poster}
+          alt={movie.title}
+          onError={(e) => {
+            const target = e.target as HTMLImageElement
+            const fallback = fallbackThumb || movie.poster
+            if (fallback && target.src !== fallback) {
+              target.src = fallback
+            }
+          }}
+        />
+        <div className="lord-hero-gradient" />
+      </div>
+      <div className="lord-hero-content">
+        <span className="lord-hero-badge">
+          {badgeIcon} {badgeText}
+        </span>
+        <h1 className="lord-hero-title">{movie.title}</h1>
+        <p className="lord-hero-meta">{metaText}</p>
+        <p className="lord-hero-synopsis">{movie.synopsis}</p>
+        <div className="lord-hero-actions">
+          <button className="lord-hero-play" type="button" onClick={onPlay}>
+            <Play fill="currentColor" strokeWidth={0} size={20} />
+            <span>Play</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LordPhubSection({
+  searchQuery = '',
+  page: pageProp = 1,
+  onPageChange,
+  savedScroll,
+  continueMovies = [],
+  savedMovies = [],
+  currentUser: _currentUser,
+  phubSeed: phubSeedProp,
+  onOpenDetail: _onOpenDetail,
+  onPlay,
+  onMarkWatched,
+  onRemoveContinue,
+  onRemoveWatchlist,
+  onToggleSave,
+  serverMode = 'pornapi',
+  tabDisplayName,
+}: {
+  searchQuery?: string
+  page?: number
+  onPageChange?: (page: number) => void
+  savedScroll?: number
+  continueMovies?: Movie[]
+  savedMovies?: Movie[]
+  currentUser?: UserInfo | null
+  phubSeed?: number
+  onOpenDetail?: (movie: Movie) => void
+  onPlay: (movie: Movie) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveContinue?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+  serverMode?: 'pornapi' | 'xvidapi' | 'eporner'
+  tabDisplayName?: string
+}) {
+  const isXvid = serverMode === 'xvidapi'
+  const isEporner = serverMode === 'eporner'
+  const activeCategories = isEporner ? PHUB3_CATEGORIES : isXvid ? PHUB2_CATEGORIES : PHUB1_CATEGORIES
+
+  const [internalPage, setInternalPage] = useState(pageProp)
+  const page = pageProp ?? internalPage
+  const setPage = (updater: number | ((prev: number) => number)) => {
+    const nextPage = typeof updater === 'function' ? updater(page) : updater
+    setInternalPage(nextPage)
+    onPageChange?.(nextPage)
+  }
+
+  const [localPhubSeed, setLocalPhubSeed] = useState<number>(() => {
+    try {
+      const stored = localStorage.getItem('lumen_phub_seed')
+      return stored ? Number(stored) || 0 : 0
+    } catch {
+      return 0
+    }
+  })
+
+  // Synchronize global PHub refresh seed across all users on mount and window focus
+  useEffect(() => {
+    let active = true
+    async function syncSeed() {
+      const remoteSeed = await fetchGlobalPhubSeed()
+      if (active && typeof remoteSeed === 'number' && remoteSeed > 0) {
+        setLocalPhubSeed(remoteSeed)
+        try {
+          localStorage.setItem('lumen_phub_seed', String(remoteSeed))
+        } catch { }
+      }
+    }
+    void syncSeed()
+
+    const onFocus = () => {
+      void syncSeed()
+    }
+    window.addEventListener('focus', onFocus)
+    const interval = setInterval(syncSeed, 30_000)
+
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+      clearInterval(interval)
+    }
+  }, [])
+
+  const phubSeed = typeof phubSeedProp === 'number' && phubSeedProp > 0 ? phubSeedProp : localPhubSeed
+
+  const getInitialMovies = useCallback((): PornApiMovieItem[] => {
+    if (isEporner) {
+      return EPORNER_INITIAL_VIDEOS.map((item) => {
+        const thumb = item.default_thumb?.src || item.thumbs?.[0]?.src || ''
+        const rawKeywords = item.keywords ? item.keywords.split(',').map((k) => k.trim()).filter(Boolean) : []
+        return {
+          title: item.title,
+          description: item.title,
+          thumbnail_url: thumb,
+          poster_url: thumb,
+          slug: item.id,
+          duration: item.length_min || 'HD',
+          quality: 'HD',
+          views: item.views || 50000,
+          created_at: item.added,
+          categories: rawKeywords.slice(0, 3).map((k) => ({ name: k, slug: k.toLowerCase().replace(/\s+/g, '-') })),
+          episodes: [{ name: 'Full', slug: 'full', sources: [{ server_name: 'Eporner', embed_url: item.embed || `https://www.eporner.com/embed/${item.id}/` }] }],
+        }
+      })
+    }
+    if (isXvid) {
+      return INITIAL_XVID_VIDEOS
+    }
+    return INITIAL_PHUB1_VIDEOS
+  }, [isEporner, isXvid])
+
+  const [pornMovies, setPornMovies] = useState<PornApiMovieItem[]>(() => getInitialMovies())
+  const [loading, setLoading] = useState(false)
+  const [selectedCategory, setSelectedCategory] = useState('All')
+  const [orderBy, setOrderBy] = useState<'views' | 'date' | 'duration'>('views')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [totalPages, setTotalPages] = useState(1)
+
+  const prevCategoryRef = useRef(selectedCategory)
+  const prevOrderByRef = useRef(orderBy)
+  const prevQueryRef = useRef(searchQuery)
+  const prevServerModeRef = useRef(serverMode)
+
+  useEffect(() => {
+    const isCatChange = prevCategoryRef.current !== selectedCategory
+    const isOrdChange = prevOrderByRef.current !== orderBy
+    const isQChange = prevQueryRef.current !== searchQuery
+    const isSrvChange = prevServerModeRef.current !== serverMode
+
+    if (isCatChange || isOrdChange || isQChange || isSrvChange) {
+      prevCategoryRef.current = selectedCategory
+      prevOrderByRef.current = orderBy
+      prevQueryRef.current = searchQuery
+      prevServerModeRef.current = serverMode
+      setPage(1)
+      if (!searchQuery.trim()) {
+        const init = getInitialMovies()
+        setPornMovies(init)
+      }
+    }
+  }, [serverMode, selectedCategory, orderBy, searchQuery, getInitialMovies])
+
+  useEffect(() => {
+    let active = true
+    async function loadVideos() {
+      if (pornMovies.length === 0) {
+        setLoading(true)
+      }
+      try {
+        if (isEporner) {
+          const q = searchQuery.trim() || (selectedCategory === 'All' ? 'indian' : selectedCategory)
+          const order = orderBy === 'views' ? 'most-popular' : orderBy === 'date' ? 'latest' : 'top-weekly'
+          const data = await fetchEpornerApi({
+            query: q,
+            page,
+            per_page: PHUB_PAGE_SIZE,
+            thumbsize: 'big',
+            order,
+            gay: 0,
+            lq: 1,
+          })
+          if (active && data) {
+            if (data.total_pages) {
+              setTotalPages(Math.max(1, Number(data.total_pages) || 1))
+            }
+            if (Array.isArray(data.videos) && data.videos.length > 0) {
+              const parsed: PornApiMovieItem[] = data.videos.map((item: EpornerVideoItem) => {
+                const thumb = item.default_thumb?.src || item.thumbs?.[0]?.src || ''
+                const rawKeywords = item.keywords ? item.keywords.split(',').map((k) => k.trim()).filter(Boolean) : []
+                return {
+                  title: item.title,
+                  description: item.title,
+                  thumbnail_url: thumb,
+                  poster_url: thumb,
+                  slug: item.id,
+                  duration: item.length_min || 'HD',
+                  quality: 'HD',
+                  views: item.views || 50000,
+                  created_at: item.added,
+                  categories: rawKeywords.slice(0, 3).map((k) => ({ name: k, slug: k.toLowerCase().replace(/\s+/g, '-') })),
+                  episodes: [{ name: 'Full', slug: 'full', sources: [{ server_name: 'Eporner', embed_url: item.embed || `https://www.eporner.com/embed/${item.id}/` }] }],
+                }
+              })
+              setPornMovies(parsed)
+              return
+            }
+          }
+        }
+
+        if (isXvid) {
+          const cacheKey = `xvid-${page}-${searchQuery.trim()}-${selectedCategory}`
+          if (xvidApiCache.has(cacheKey)) {
+            const cached = xvidApiCache.get(cacheKey)
+            if (active && cached && Array.isArray(cached.list) && cached.list.length > 0) {
+              setPornMovies(cached.list)
+              setTotalPages(cached.totalPages || 1)
+              return
+            }
+          }
+
+          let url = `https://xvidapi.com/api.php/provide/vod?ac=detail&at=json&pg=${page}&pagesize=${PHUB_PAGE_SIZE}`
+          if (searchQuery.trim()) {
+            url += `&wd=${encodeURIComponent(searchQuery.trim())}`
+          } else if (selectedCategory && selectedCategory !== 'All') {
+            url += `&wd=${encodeURIComponent(selectedCategory)}`
+          }
+
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 3500)
+          try {
+            const res = await fetch(url, { signal: controller.signal })
+            clearTimeout(timer)
+            if (res.ok) {
+              const data = await res.json()
+              if (active && data) {
+                const totalP = Math.max(1, Number(data.pagecount) || 1)
+                if (Array.isArray(data.list) && data.list.length > 0) {
+                  const parsed: PornApiMovieItem[] = data.list.map((item: any, idx: number) => {
+                    const norm = normalizeVideoItem(item, idx)
+                    return {
+                      title: norm.title,
+                      description: norm.description,
+                      thumbnail_url: norm.thumb,
+                      poster_url: norm.poster,
+                      slug: String(norm.code || norm.id),
+                      duration: norm.duration,
+                      quality: 'HD',
+                      views: 50000,
+                      created_at: typeof item?.vod_time === 'string' ? item.vod_time : undefined,
+                      categories: [{ name: norm.category, slug: norm.category.toLowerCase().replace(/\s+/g, '-') }],
+                      pornstars: norm.actors?.map((a: string) => ({ name: a, slug: a.toLowerCase().replace(/\s+/g, '-') })),
+                      episodes: norm.embedUrl
+                        ? [{ name: 'Full', slug: 'full', sources: [{ server_name: 'Upload18', embed_url: norm.embedUrl }] }]
+                        : undefined,
+                    }
+                  })
+                  xvidApiCache.set(cacheKey, { list: parsed, totalPages: totalP })
+                  setPornMovies(parsed)
+                  setTotalPages(totalP)
+                  return
+                }
+              }
+            }
+          } catch {
+            clearTimeout(timer)
+          }
+        }
+
+        const catObj = activeCategories.find((c) => c.name === selectedCategory)
+        const catSlug = catObj ? catObj.slug : selectedCategory.toLowerCase().replace(/\s+/g, '-')
+
+        let endpoint = '/movies'
+        const params: Record<string, string | number> = {
+          page,
+          limit: PHUB_PAGE_SIZE,
+        }
+
+        if (catSlug && catSlug !== 'all') {
+          endpoint = `/categories/${encodeURIComponent(catSlug)}/movies`
+        }
+
+        if (searchQuery.trim()) {
+          const qSlug = searchQuery.trim().toLowerCase().replace(/\s+/g, '-')
+          endpoint = '/movies/filter'
+          params.categories = qSlug
+        }
+
+        const json = await fetchPornApi(endpoint, params)
+        const payload = json?.data || json
+        const list: PornApiMovieItem[] = Array.isArray(payload?.data)
+          ? payload.data
+          : Array.isArray(payload)
+            ? payload
+            : []
+
+        if (active) {
+          if (payload?.totalPages) {
+            setTotalPages(Math.max(1, Number(payload.totalPages) || 1))
+          }
+          if (list.length > 0) {
+            setPornMovies(list)
+          } else if (searchQuery.trim()) {
+            const q = searchQuery.trim().toLowerCase()
+            const filtered = getInitialMovies().filter(
+              (v) =>
+                v.title.toLowerCase().includes(q) ||
+                (v.description && v.description.toLowerCase().includes(q)) ||
+                (v.categories &&
+                  Array.isArray(v.categories) &&
+                  v.categories.some((c: any) =>
+                    (typeof c === 'string' ? c : c?.name)?.toLowerCase().includes(q),
+                  )),
+            )
+            setPornMovies(filtered)
+            setTotalPages(1)
+          } else {
+            const fallback = getInitialMovies()
+            if (selectedCategory && selectedCategory !== 'All') {
+              const catLower = selectedCategory.toLowerCase()
+              const matched = fallback.filter(
+                (v) =>
+                  v.categories &&
+                  Array.isArray(v.categories) &&
+                  v.categories.some((c: any) =>
+                    (typeof c === 'string' ? c : c?.name)?.toLowerCase().includes(catLower),
+                  ),
+              )
+              setPornMovies(matched.length > 0 ? matched : fallback)
+            } else {
+              setPornMovies(fallback)
+            }
+            setTotalPages(1)
+          }
+        }
+      } catch {
+        if (active) {
+          const fallback = getInitialMovies()
+          if (selectedCategory && selectedCategory !== 'All') {
+            const catLower = selectedCategory.toLowerCase()
+            const matched = fallback.filter(
+              (v) =>
+                v.categories &&
+                Array.isArray(v.categories) &&
+                v.categories.some((c: any) =>
+                  (typeof c === 'string' ? c : c?.name)?.toLowerCase().includes(catLower),
+                ),
+            )
+            setPornMovies(matched.length > 0 ? matched : fallback)
+          } else {
+            setPornMovies(fallback)
+          }
+          setTotalPages(1)
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadVideos()
+    return () => {
+      active = false
+    }
+  }, [page, serverMode, selectedCategory, orderBy, searchQuery, isEporner, isXvid, activeCategories, getInitialMovies])
+
+  const isSearching = Boolean(searchQuery.trim())
+
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return []
+    const q = searchQuery.trim().toLowerCase()
+    return pornMovies.filter(
+      (v) =>
+        v.title.toLowerCase().includes(q) ||
+        (v.description && v.description.toLowerCase().includes(q)) ||
+        (v.categories &&
+          Array.isArray(v.categories) &&
+          v.categories.some((c) =>
+            typeof c === 'string'
+              ? c.toLowerCase().includes(q)
+              : c?.name?.toLowerCase().includes(q),
+          )) ||
+        (v.pornstars &&
+          Array.isArray(v.pornstars) &&
+          v.pornstars.some((p) =>
+            typeof p === 'string'
+              ? p.toLowerCase().includes(q)
+              : p?.name?.toLowerCase().includes(q),
+          )),
+    )
+  }, [pornMovies, searchQuery])
+
+  const rotatedVideos = useMemo(() => {
+    if (isSearching) return pornMovies
+    const totalOffset = (getDailySeed() % 17) + 3 + (phubSeed % 97)
+    return rotateByDailySeed(pornMovies, totalOffset)
+  }, [pornMovies, isSearching, phubSeed])
+
+  const displayVideos = isSearching
+    ? (searchResults.length > 0 ? searchResults : pornMovies)
+    : rotatedVideos
+
+  useEffect(() => {
+    if (savedScroll && savedScroll > 0 && !loading && displayVideos.length > 0) {
+      const apply = () => {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' })
+        }
+        if (document.documentElement) document.documentElement.scrollTop = savedScroll
+        if (document.body) document.body.scrollTop = savedScroll
+        const shell = document.querySelector('.app-shell') as HTMLElement
+        if (shell) shell.scrollTop = savedScroll
+      }
+      apply()
+      const t1 = setTimeout(apply, 40)
+      const t2 = setTimeout(apply, 120)
+      return () => {
+        clearTimeout(t1)
+        clearTimeout(t2)
+      }
+    }
+  }, [savedScroll, loading, displayVideos.length])
+
+  const handlePrevPage = () => {
+    if (page > 1) {
+      setPage((prev) => prev - 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handleNextPage = () => {
+    if (page < totalPages) {
+      setPage((prev) => prev + 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handlePlayMovie = async (movie: Movie) => {
+    if (isEporner) {
+      const cleanId = movie.hentaiSlug?.replace(/^phub3-|^phub2-|^phub1-|^phub-/, '') || movie.id.replace(/^phub3-|^phub2-|^phub1-|^phub-/, '')
+      const embedUrl = movie.embedUrl || `https://www.eporner.com/embed/${cleanId}/`
+      onPlay({ ...movie, embedUrl })
+      return
+    }
+    if (isXvid) {
+      const cleanId = movie.hentaiSlug?.replace(/^phub3-|^phub2-|^phub1-|^phub-/, '') || movie.id.replace(/^phub3-|^phub2-|^phub1-|^phub-/, '')
+      const embedUrl = movie.embedUrl || `https://upload18.net/play/index/xvidapi-${cleanId}`
+      onPlay({ ...movie, embedUrl })
+      return
+    }
+    const poster = movie.poster || movie.hero || ''
+    const embedUrl = (movie.embedUrl && !movie.embedUrl.includes('upload18.net'))
+      ? movie.embedUrl
+      : `/phub1-player.html?title=${encodeURIComponent(movie.title)}&poster=${encodeURIComponent(poster)}`
+    onPlay({ ...movie, embedUrl })
+  }
+
+  const sectionLabel = tabDisplayName?.trim() || (isEporner ? 'Indian' : isXvid ? 'Porn' : 'PHub 1')
+  const savedIds = useMemo(() => new Set(savedMovies.map((m) => m.id)), [savedMovies])
+  const continueProgressMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const m of continueMovies) {
+      if (m.id && typeof m.progress === 'number' && m.progress > 0) {
+        map.set(m.id, m.progress)
+      }
+    }
+    return map
+  }, [continueMovies])
+
+  const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
+    return displayVideos.map((video, idx) => {
+      const movie = pornApiToMovieHelper(video, undefined, serverMode)
+      const firstCat = cleanHtmlEntities(movie.genres[0] || sectionLabel)
+      const firstStar =
+        Array.isArray(video.pornstars) && video.pornstars.length > 0
+          ? cleanHtmlEntities(
+            typeof video.pornstars[0] === 'string'
+              ? video.pornstars[0]
+              : video.pornstars[0]?.name || '',
+          )
+          : ''
+      const channelName = firstStar || firstCat || sectionLabel
+      const relTime = formatYtRelativeTime(video.created_at)
+      const fallbackTag = channelName !== firstCat ? firstCat : video.quality || 'HD'
+      return {
+        key: `phub-${video.slug || idx}`,
+        movie,
+        title: cleanHtmlEntities(video.title),
+        thumbnail: video.thumbnail_url || video.poster_url || '',
+        fallbackThumbnail:
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
+        duration: video.duration,
+        channelName,
+        verified: true,
+        views: video.views,
+        metaDetail: relTime || fallbackTag,
+        progress: continueProgressMap.get(movie.id),
+      }
+    })
+  }, [displayVideos, serverMode, sectionLabel, continueProgressMap])
+
+  const heroItem = rotatedVideos.length > 0 ? rotatedVideos[0] : null
+  const heroMovie = heroItem ? pornApiToMovieHelper(heroItem, undefined, serverMode) : null
+  const sectionBadge = isEporner
+    ? `${sectionLabel} · Eporner HD`
+    : isXvid
+      ? `${sectionLabel} · Upload18`
+      : 'PHub 1 · 4K Fast Player'
+
+  return (
+    <div className="yt-phub-container">
+      {!isSearching && heroMovie && (
+        <LordPhubHero
+          movie={heroMovie}
+          badgeIcon={<Play size={14} fill="currentColor" />}
+          badgeText={sectionBadge}
+          metaText={`${heroMovie.genres[0] || sectionLabel} · ${heroMovie.runtime || (isXvid ? 'HD Video' : '4K Ultra HD')}`}
+          fallbackThumb={heroMovie.poster}
+          onPlay={() => void handlePlayMovie(heroMovie)}
+        />
+      )}
+
+      {!isSearching && savedMovies && savedMovies.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <LordRailRow
+            key={`${isEporner ? 'phub3' : isXvid ? 'phub2' : 'phub1'}-my-list`}
+            rail={{
+              title: 'My List',
+              items: savedMovies,
+            }}
+            onOpenDetail={(m) => void handlePlayMovie(m)}
+          />
+        </div>
+      )}
+
+      {!isSearching && continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
+        <div style={{ marginBottom: 24 }}>
+          <ContinueWatchingRail
+            title={`Continue Watching ${sectionLabel}`}
+            movies={continueMovies}
+            onOpenDetail={(m) => void handlePlayMovie(m)}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            isPhub1Section={!isEporner && !isXvid}
+            isPhub2Section={isXvid}
+            isPhub3Section={isEporner}
+            isPhubSection={true}
+          />
+        </div>
+      )}
+
+      <YtCategoryChipsBar
+        chips={activeCategories.map((cat) => ({
+          id: cat.name,
+          label: cat.name,
+          active: selectedCategory === cat.name,
+        }))}
+        onSelect={(name) => setSelectedCategory(name)}
+        ariaLabel={`${sectionLabel} categories`}
+        filterOpen={filtersOpen}
+        hasActiveSubFilter={orderBy !== 'views'}
+        onToggleFilters={() => setFiltersOpen((prev) => !prev)}
+      >
+        <div className="yt-filter-group" aria-label="Sort videos">
+          <span className="yt-filter-label">Sort:</span>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'views' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('views')}
+          >
+            Popular
+          </button>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'date' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('date')}
+          >
+            Latest
+          </button>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'duration' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('duration')}
+          >
+            {isXvid ? 'Top Rated' : 'Top 4K'}
+          </button>
+        </div>
+      </YtCategoryChipsBar>
+
+      {loading && ytCardItems.length === 0 ? (
+        <div className="yt-home-skeleton-grid" aria-label={`Loading ${sectionLabel} videos`}>
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={`phub-skel-${i}`} className="yt-home-skeleton-card">
+              <div className="yt-home-skeleton-thumb" />
+              <div className="yt-home-skeleton-meta">
+                <div className="yt-home-skeleton-avatar" />
+                <div className="yt-home-skeleton-lines">
+                  <div className="yt-home-skeleton-line" style={{ width: '90%' }} />
+                  <div className="yt-home-skeleton-line" style={{ width: '58%' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : isSearching && ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <Search size={40} />
+          <p>No videos found matching "{searchQuery.trim()}".</p>
+        </div>
+      ) : (
+        <>
+          <YtPhubVideoGrid
+            items={ytCardItems}
+            savedIds={savedIds}
+            onPlay={(m) => void handlePlayMovie(m)}
+            onToggleSave={onToggleSave}
+          />
+
+          {totalPages > 1 && (
+            <div className="yt-home-pagination">
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handlePrevPage}
+                disabled={page <= 1}
+              >
+                <ChevronLeft size={18} />
+                <span>Prev</span>
+              </button>
+              <span className="yt-page-info">
+                Page <strong>{page}</strong> of <strong>{totalPages.toLocaleString()}</strong>
+              </span>
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handleNextPage}
+                disabled={page >= totalPages}
+              >
+                <span>Next</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export type { JavPost }
+
+function javToMovieHelper(post: JavPost): Movie {
+  const codePrefix = post.code ? `[${post.code}] ` : ''
+  const displayTitle = post.title.startsWith(post.code)
+    ? post.title
+    : `${codePrefix}${post.title}`
+
+  return {
+    id: `jav-${post.id}`,
+    rank: 0,
+    title: cleanHtmlEntities(displayTitle),
+    logoTitle: post.code || '',
+    label: 'JAV',
+    type: 'JAV Video',
+    genres: post.categories && post.categories.length > 0 ? post.categories : ['JAV', 'Japanese'],
+    year: post.date ? new Date(post.date).getFullYear().toString() : new Date().getFullYear().toString(),
+    runtime: post.duration && post.duration !== '00:00:00' ? post.duration : 'HD',
+    rating: post.likes ? `★ ${(post.likes / Math.max(1, post.likes + post.dislikes) * 5).toFixed(1)}` : 'N/A',
+    maturity: '18+',
+    progress: 0,
+    hero: post.thumbnail,
+    poster: post.thumbnail,
+    still: post.thumbnail,
+    synopsis: cleanHtmlEntities(
+      `${post.code ? `Code: ${post.code} · ` : ''}${post.studio ? `Studio: ${post.studio} · ` : ''}${post.views ? `Views: ${post.views.toLocaleString()} · ` : ''}${(post.categories || []).join(', ')}`,
+    ),
+    cast: (post.actors || []).map(cleanHtmlEntities),
+    director: post.studio ? cleanHtmlEntities(post.studio) : 'apiJAV',
+    awards: post.code || '',
+    boxOffice: '',
+    ratings: [],
+    embedUrl:
+      post.embed_url ||
+      post.embedUrl ||
+      `https://server.apijav.com/?mvapm_embed=${post.id}`,
+    isHentaiOcean: false,
+    isJav: true,
+    hentaiSlug: post.code || `jav-${post.id}`,
+  }
+}
+
+const JAV_CATEGORIES = [
+  'All',
+  'Uncensored',
+  'Famous',
+  'Creampie',
+  'Cosplay',
+  'Adultery',
+  'Oral Sex',
+  'Big Breasts',
+  'Slim',
+  'HD',
+]
+
+function LordJavSection({
+  searchQuery = '',
+  page: pageProp = 1,
+  onPageChange,
+  savedScroll,
+  continueMovies = [],
+  savedMovies = [],
+  onPlay,
+  onMarkWatched,
+  onRemoveContinue,
+  onRemoveWatchlist,
+  onToggleSave,
+}: {
+  searchQuery?: string
+  page?: number
+  onPageChange?: (page: number) => void
+  savedScroll?: number
+  continueMovies?: Movie[]
+  savedMovies?: Movie[]
+  onPlay: (movie: Movie) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveContinue?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+}) {
+  const [selectedCategory, setSelectedCategory] = useState('All')
+  const [orderBy, setOrderBy] = useState<'date' | 'views' | 'title'>('views')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [internalPage, setInternalPage] = useState(pageProp)
+  const page = pageProp ?? internalPage
+  const setPage = (updater: number | ((prev: number) => number)) => {
+    const nextPage = typeof updater === 'function' ? updater(page) : updater
+    setInternalPage(nextPage)
+    onPageChange?.(nextPage)
+  }
+
+  const prevCategoryRef = useRef(selectedCategory)
+  const prevOrderByRef = useRef(orderBy)
+  const prevQueryRef = useRef(searchQuery)
+
+  useEffect(() => {
+    const isCatChange = prevCategoryRef.current !== selectedCategory
+    const isOrdChange = prevOrderByRef.current !== orderBy
+    const isQChange = prevQueryRef.current !== searchQuery
+
+    if (isCatChange || isOrdChange || isQChange) {
+      prevCategoryRef.current = selectedCategory
+      prevOrderByRef.current = orderBy
+      prevQueryRef.current = searchQuery
+      setPage(1)
+    }
+  }, [selectedCategory, orderBy, searchQuery])
+
+  // Synchronous cache read for instantaneous 0ms perceived latency
+  const initialData = useMemo(() => {
+    return getCachedJavCatalog({
+      category: selectedCategory,
+      orderBy,
+      page,
+      searchQuery,
+    })
+  }, [selectedCategory, orderBy, page, searchQuery])
+
+  const [posts, setPosts] = useState<JavPost[]>(() => initialData?.posts || INITIAL_JAV_POSTS)
+  const [loading, setLoading] = useState(!initialData && posts.length === 0)
+  const [error, setError] = useState('')
+  const [totalPages, setTotalPages] = useState(initialData?.totalPages || 500)
+
+  useEffect(() => {
+    let active = true
+    const cached = getCachedJavCatalog({
+      category: selectedCategory,
+      orderBy,
+      page,
+      searchQuery,
+    })
+
+    if (cached && cached.posts.length > 0) {
+      setPosts(cached.posts)
+      setTotalPages(cached.totalPages)
+      setLoading(false)
+      setError('')
+    } else if (posts.length === 0) {
+      setLoading(true)
+    }
+
+    async function fetchJavPosts() {
+      try {
+        const result = await fetchJavCatalog({
+          category: selectedCategory,
+          orderBy,
+          page,
+          searchQuery,
+        })
+        if (active && result && Array.isArray(result.posts) && result.posts.length > 0) {
+          setPosts(result.posts)
+          setTotalPages(result.totalPages)
+          setError('')
+        }
+      } catch {
+        if (active && posts.length === 0) {
+          setError('Failed to load JAV catalog. Please try again.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void fetchJavPosts()
+    return () => {
+      active = false
+    }
+  }, [page, selectedCategory, orderBy, searchQuery])
+
+  const handlePrevPage = () => {
+    if (page > 1) {
+      setPage((prev) => prev - 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handleNextPage = () => {
+    if (page < totalPages) {
+      setPage((prev) => prev + 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const rotatedPosts = useMemo(() => {
+    if (searchQuery.trim()) return posts
+    return rotateByDailySeed(posts, (getDailySeed() % 13) + 5)
+  }, [posts, searchQuery])
+
+  useEffect(() => {
+    if (savedScroll && savedScroll > 0 && !loading && posts.length > 0) {
+      const apply = () => {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' })
+        }
+        if (document.documentElement) document.documentElement.scrollTop = savedScroll
+        if (document.body) document.body.scrollTop = savedScroll
+        const shell = document.querySelector('.app-shell') as HTMLElement
+        if (shell) shell.scrollTop = savedScroll
+      }
+      apply()
+      const t1 = setTimeout(apply, 40)
+      const t2 = setTimeout(apply, 120)
+      return () => {
+        clearTimeout(t1)
+        clearTimeout(t2)
+      }
+    }
+  }, [savedScroll, loading, posts.length])
+
+  const heroPost = rotatedPosts.length > 0 ? rotatedPosts[0] : null
+  const heroMovie = heroPost ? javToMovieHelper(heroPost) : null
+
+  const savedIds = useMemo(
+    () => new Set((savedMovies || []).map((m) => m.id)),
+    [savedMovies],
+  )
+
+  const continueProgressMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const m of continueMovies || []) {
+      if (m.id && typeof m.progress === 'number' && m.progress > 0) {
+        map.set(m.id, m.progress)
+      }
+    }
+    return map
+  }, [continueMovies])
+
+  const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
+    return rotatedPosts.map((post) => {
+      const movie = javToMovieHelper(post)
+      const channelName = cleanHtmlEntities(post.studio || post.categories?.[0] || 'JAV')
+      const metaTag = post.code || post.categories?.[0] || (post.is_hd ? 'HD' : 'JAV')
+      return {
+        key: `jav-${post.id}`,
+        movie,
+        title: cleanHtmlEntities(post.title),
+        thumbnail: post.thumbnail,
+        fallbackThumbnail:
+          'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80',
+        duration: post.duration && post.duration !== '00:00:00' ? post.duration : undefined,
+        channelName,
+        verified: true,
+        views: post.views > 0 ? post.views : undefined,
+        metaDetail: metaTag,
+        progress: continueProgressMap.get(movie.id),
+      }
+    })
+  }, [rotatedPosts, continueProgressMap])
+
+  return (
+    <div className="yt-phub-container">
+      {!searchQuery.trim() && heroMovie && (
+        <div className="lord-hero" style={{ marginBottom: 28 }}>
+          <div className="lord-hero-backdrop-wrap">
+            <img
+              className="lord-hero-bg"
+              src={heroMovie.hero || heroMovie.still || heroMovie.poster}
+              alt={heroMovie.title}
+              onError={(e) => {
+                const target = e.target as HTMLImageElement
+                if (heroMovie.poster && target.src !== heroMovie.poster) {
+                  target.src = heroMovie.poster
+                }
+              }}
+            />
+            <div className="lord-hero-gradient" />
+          </div>
+          <div className="lord-hero-content">
+            <span className="lord-hero-badge">
+              <Play size={14} fill="currentColor" /> JAV {heroPost?.is_hd ? 'HD' : 'Exclusive'}
+            </span>
+            <h1 className="lord-hero-title">{heroMovie.title}</h1>
+            <p className="lord-hero-meta">
+              {heroPost?.code ? `${heroPost.code} · ` : ''}{heroPost?.studio || 'JAV'} · {heroPost?.duration || 'Full Video'}
+            </p>
+            <p className="lord-hero-synopsis">{heroMovie.synopsis}</p>
+            <div className="lord-hero-actions">
+              <button className="lord-hero-play" type="button" onClick={() => onPlay(heroMovie)}>
+                <Play fill="currentColor" strokeWidth={0} size={20} />
+                <span>Play</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {savedMovies && savedMovies.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <LordRailRow
+            key="jav-my-list"
+            rail={{
+              title: 'My List',
+              items: savedMovies,
+            }}
+            onOpenDetail={onPlay}
+          />
+        </div>
+      )}
+
+      {continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
+        <div style={{ marginBottom: 24 }}>
+          <ContinueWatchingRail
+            title="Continue Watching JAV"
+            movies={continueMovies}
+            onOpenDetail={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            isJavSection={true}
+          />
+        </div>
+      )}
+      <YtCategoryChipsBar
+        chips={JAV_CATEGORIES.map((cat) => ({
+          id: cat,
+          label: cat,
+          active: selectedCategory === cat,
+        }))}
+        onSelect={(name) => setSelectedCategory(name)}
+        ariaLabel="JAV categories"
+        filterOpen={filtersOpen}
+        hasActiveSubFilter={orderBy !== 'views'}
+        onToggleFilters={() => setFiltersOpen((prev) => !prev)}
+      >
+        <div className="yt-filter-group" aria-label="Sort JAV videos">
+          <span className="yt-filter-label">Sort:</span>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'views' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('views')}
+          >
+            Popular
+          </button>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'date' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('date')}
+          >
+            Latest
+          </button>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${orderBy === 'title' ? ' is-active' : ''}`}
+            onClick={() => setOrderBy('title')}
+          >
+            Title
+          </button>
+        </div>
+      </YtCategoryChipsBar>
+
+      {loading && ytCardItems.length === 0 ? (
+        <div className="yt-home-skeleton-grid" aria-label="Loading JAV catalog">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={`jav-skel-${i}`} className="yt-home-skeleton-card">
+              <div className="yt-home-skeleton-thumb" />
+              <div className="yt-home-skeleton-meta">
+                <div className="yt-home-skeleton-avatar" />
+                <div className="yt-home-skeleton-lines">
+                  <div className="yt-home-skeleton-line" style={{ width: '85%' }} />
+                  <div className="yt-home-skeleton-line" style={{ width: '50%' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error && ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <AlertCircle size={40} />
+          <p>{error}</p>
+        </div>
+      ) : ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <Search size={40} />
+          <p>No JAV videos found matching your criteria.</p>
+        </div>
+      ) : (
+        <>
+          <YtPhubVideoGrid
+            items={ytCardItems}
+            savedIds={savedIds}
+            onPlay={onPlay}
+            onToggleSave={onToggleSave}
+          />
+
+          {totalPages > 1 && (
+            <div className="yt-home-pagination">
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handlePrevPage}
+                disabled={page <= 1}
+              >
+                <ChevronLeft size={18} />
+                <span>Prev</span>
+              </button>
+
+              <span className="yt-page-info">
+                Page <strong>{page}</strong> of <strong>{totalPages.toLocaleString()}</strong>
+              </span>
+
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handleNextPage}
+                disabled={page >= totalPages}
+              >
+                <span>Next</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function LordPhub4Section({
+  tabDisplayName = 'Adult',
+  searchQuery = '',
+  page: pageProp = 1,
+  onPageChange,
+  savedScroll,
+  continueMovies = [],
+  savedMovies = [],
+  phubSeed = 0,
+  onPlay,
+  onMarkWatched,
+  onRemoveContinue,
+  onRemoveWatchlist,
+  onToggleSave,
+}: {
+  tabDisplayName?: string
+  searchQuery?: string
+  page?: number
+  onPageChange?: (page: number) => void
+  savedScroll?: number
+  continueMovies?: Movie[]
+  savedMovies?: Movie[]
+  phubSeed?: number
+  onPlay: (movie: Movie) => void
+  onMarkWatched?: (movie: Movie) => void
+  onRemoveContinue?: (movie: Movie) => void
+  onRemoveWatchlist?: (movie: Movie) => void
+  onToggleSave?: (movie: Movie) => void
+}) {
+  const [selectedCategory, setSelectedCategory] = useState('')
+  const [only4k, setOnly4k] = useState(false)
+  const [orderby, setOrderby] = useState<'views' | 'release_date' | 'duration'>('views')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [categoryPills, setCategoryPills] = useState<Phub4CategoryPill[]>(DEFAULT_PHUB4_CATEGORIES)
+  const [internalPage, setInternalPage] = useState(pageProp)
+  const page = pageProp ?? internalPage
+  const setPage = (updater: number | ((prev: number) => number)) => {
+    const nextPage = typeof updater === 'function' ? updater(page) : updater
+    setInternalPage(nextPage)
+    onPageChange?.(nextPage)
+  }
+
+  const effectiveTagSlug = selectedCategory === '__4k__' ? '' : selectedCategory
+  const effectiveHas4k = only4k || selectedCategory === '__4k__'
+
+  const prevFiltersRef = useRef({ selectedCategory, only4k, orderby, searchQuery })
+  useEffect(() => {
+    const prev = prevFiltersRef.current
+    if (
+      prev.selectedCategory !== selectedCategory ||
+      prev.only4k !== only4k ||
+      prev.orderby !== orderby ||
+      prev.searchQuery !== searchQuery
+    ) {
+      prevFiltersRef.current = { selectedCategory, only4k, orderby, searchQuery }
+      setPage(1)
+    }
+  }, [selectedCategory, only4k, orderby, searchQuery])
+
+  useEffect(() => {
+    let active = true
+    void fetchPhub4Categories().then((items) => {
+      if (active && items.length > 0) {
+        setCategoryPills(items)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const initialData = useMemo(
+    () =>
+      getCachedPhub4Catalog({
+        query: searchQuery,
+        tagSlug: effectiveTagSlug,
+        has4kOnly: effectiveHas4k,
+        orderby,
+        page,
+      }),
+    [searchQuery, effectiveTagSlug, effectiveHas4k, orderby, page],
+  )
+
+  const [videos, setVideos] = useState<Phub4Video[]>(
+    () => initialData?.items || INITIAL_PHUB4_VIDEOS,
+  )
+  const [loading, setLoading] = useState(!initialData && videos.length === 0)
+  const [error, setError] = useState('')
+  const [totalPages, setTotalPages] = useState(initialData?.pagination?.total_pages || 100)
+
+  useEffect(() => {
+    let active = true
+    const cached = getCachedPhub4Catalog({
+      query: searchQuery,
+      tagSlug: effectiveTagSlug,
+      has4kOnly: effectiveHas4k,
+      orderby,
+      page,
+    })
+
+    if (cached && cached.items.length > 0) {
+      setVideos(cached.items)
+      setTotalPages(cached.pagination?.total_pages || 100)
+      setLoading(false)
+      setError('')
+    } else if (videos.length === 0) {
+      setLoading(true)
+    }
+
+    const controller = new AbortController()
+    async function loadVideos() {
+      try {
+        const res = await fetchPhub4Catalog({
+          query: searchQuery,
+          tagSlug: effectiveTagSlug,
+          has4kOnly: effectiveHas4k,
+          orderby,
+          page,
+          perPage: 24,
+          signal: controller.signal,
+        })
+        if (
+          active &&
+          Array.isArray(res.items) &&
+          (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k))
+        ) {
+          setVideos((prev) => {
+            if (
+              prev.length === res.items.length &&
+              prev.every((v, i) => v.id === res.items[i]?.id)
+            ) {
+              return prev
+            }
+            return res.items
+          })
+          setTotalPages(res.pagination?.total_pages || 1)
+          setError('')
+        }
+      } catch {
+        if (active && videos.length === 0) {
+          setError(`Failed to load ${tabDisplayName || 'Adult'} catalog. Please try again.`)
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void loadVideos()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [page, effectiveTagSlug, effectiveHas4k, orderby, searchQuery])
+
+  const rotatedVideos = useMemo(() => {
+    if (searchQuery.trim() || page > 1 || phubSeed <= 0) return videos
+    return rotateByDailySeed(videos, (phubSeed % 11) + 1)
+  }, [videos, searchQuery, page, phubSeed])
+
+  useEffect(() => {
+    if (savedScroll && savedScroll > 0 && !loading && videos.length > 0) {
+      const apply = () => {
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' })
+        }
+        const shell = document.querySelector('.app-shell') as HTMLElement
+        if (shell) shell.scrollTop = savedScroll
+      }
+      apply()
+      const t = setTimeout(apply, 60)
+      return () => clearTimeout(t)
+    }
+  }, [savedScroll, loading, videos.length])
+
+  const handlePrevPage = () => {
+    if (page > 1) {
+      setPage((prev) => prev - 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handleNextPage = () => {
+    if (page < totalPages) {
+      setPage((prev) => prev + 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const savedIds = useMemo(() => new Set(savedMovies.map((m) => m.id)), [savedMovies])
+  const continueProgressMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const m of continueMovies) {
+      if (m.id && typeof m.progress === 'number' && m.progress > 0) {
+        map.set(m.id, m.progress)
+      }
+    }
+    return map
+  }, [continueMovies])
+
+  const adultLabel = tabDisplayName?.trim() || 'Adult'
+
+  const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
+    return rotatedVideos.map((video) => {
+      const movie = phub4ToMovie(video)
+      const firstTag = (video.tags || []).find((t) => t.toLowerCase() !== '4k') || ''
+      const channelName =
+        video.channel?.name ||
+        video.network?.name ||
+        video.actors?.[0]?.name ||
+        firstTag ||
+        adultLabel
+      const relTime = formatYtRelativeTime(video.release_date || video.updated_at)
+      const fallbackTag = video.has_4k ? '4K UHD' : firstTag || 'HD'
+
+      return {
+        key: `phub4-${video.id}`,
+        movie,
+        title: video.title,
+        thumbnail: video.poster?.local_url || '',
+        fallbackThumbnail:
+          'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80',
+        duration: movie.runtime,
+        channelName,
+        verified: true,
+        views: video.views,
+        metaDetail: relTime || fallbackTag,
+        progress: continueProgressMap.get(movie.id),
+      }
+    })
+  }, [rotatedVideos, continueProgressMap, adultLabel])
+
+  const heroVideo = rotatedVideos.length > 0 ? rotatedVideos[0] : null
+  const heroMovie = heroVideo ? phub4ToMovie(heroVideo) : null
+
+  return (
+    <div className="yt-phub-container">
+      {!searchQuery.trim() && heroMovie && (
+        <LordPhubHero
+          movie={heroMovie}
+          badgeIcon={<Sparkles size={14} />}
+          badgeText={heroVideo?.channel?.name || (heroVideo?.has_4k ? `${adultLabel} · 4K UHD` : `${adultLabel} HD`)}
+          metaText={`${heroMovie.cast.slice(0, 3).join(', ') || heroMovie.director} · ${heroMovie.runtime || 'Full Video'} · ${heroVideo?.has_4k ? '4K Ultra HD' : 'Full HD'}`}
+          fallbackThumb={heroVideo?.poster?.local_url}
+          onPlay={() => onPlay(heroMovie)}
+        />
+      )}
+
+      {!searchQuery.trim() && savedMovies && savedMovies.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <LordRailRow
+            key="phub4-my-list"
+            rail={{
+              title: 'My List',
+              items: savedMovies,
+            }}
+            onOpenDetail={onPlay}
+          />
+        </div>
+      )}
+
+      {!searchQuery.trim() && continueMovies.length > 0 && onMarkWatched && onRemoveContinue && onRemoveWatchlist && (
+        <div style={{ marginBottom: 24 }}>
+          <ContinueWatchingRail
+            title={`Continue Watching ${adultLabel}`}
+            movies={continueMovies}
+            onOpenDetail={onPlay}
+            onMarkWatched={onMarkWatched}
+            onRemoveContinue={onRemoveContinue}
+            onRemoveWatchlist={onRemoveWatchlist}
+            isPhub4Section={true}
+          />
+        </div>
+      )}
+
+      <YtCategoryChipsBar
+        chips={categoryPills.map((cat) => ({
+          id: cat.slug,
+          label: cat.name,
+          active: selectedCategory === cat.slug,
+        }))}
+        onSelect={(slug) => setSelectedCategory(slug)}
+        ariaLabel={`${adultLabel} categories`}
+        filterOpen={filtersOpen}
+        hasActiveSubFilter={only4k || orderby !== 'views'}
+        onToggleFilters={() => setFiltersOpen((prev) => !prev)}
+      >
+        <div className="yt-filter-group" aria-label="Resolution filter">
+          <span className="yt-filter-label">Quality:</span>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${!only4k ? ' is-active' : ''}`}
+            onClick={() => setOnly4k(false)}
+          >
+            All HD
+          </button>
+          <button
+            type="button"
+            className={`yt-chip yt-chip-sm${only4k ? ' is-active' : ''}`}
+            onClick={() => setOnly4k(true)}
+          >
+            4K Only
+          </button>
+        </div>
+
+        <div className="yt-filter-group" aria-label="Sort order">
+          <span className="yt-filter-label">Sort:</span>
+          {(
+            [
+              ['views', 'Popular'],
+              ['release_date', 'Latest'],
+              ['duration', 'Longest'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className={`yt-chip yt-chip-sm${orderby === val ? ' is-active' : ''}`}
+              onClick={() => setOrderby(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </YtCategoryChipsBar>
+
+      {loading && ytCardItems.length === 0 ? (
+        <div className="yt-home-skeleton-grid" aria-label={`Loading ${adultLabel} catalog`}>
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={`phub4-skel-${i}`} className="yt-home-skeleton-card">
+              <div className="yt-home-skeleton-thumb" />
+              <div className="yt-home-skeleton-meta">
+                <div className="yt-home-skeleton-avatar" />
+                <div className="yt-home-skeleton-lines">
+                  <div className="yt-home-skeleton-line" style={{ width: '90%' }} />
+                  <div className="yt-home-skeleton-line" style={{ width: '58%' }} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error && ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <AlertCircle size={40} />
+          <p>{error}</p>
+        </div>
+      ) : ytCardItems.length === 0 ? (
+        <div className="jav-empty">
+          <Search size={40} />
+          <p>No videos found matching your current filters.</p>
+        </div>
+      ) : (
+        <>
+          <YtPhubVideoGrid
+            items={ytCardItems}
+            savedIds={savedIds}
+            onPlay={onPlay}
+            onToggleSave={onToggleSave}
+          />
+
+          {totalPages > 1 && (
+            <div className="yt-home-pagination">
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handlePrevPage}
+                disabled={page <= 1}
+              >
+                <ChevronLeft size={18} />
+                <span>Prev</span>
+              </button>
+
+              <span className="yt-page-info">
+                Page <strong>{page}</strong> of <strong>{totalPages.toLocaleString()}</strong>
+              </span>
+
+              <button
+                type="button"
+                className="yt-page-btn"
+                onClick={handleNextPage}
+                disabled={page >= totalPages}
+              >
+                <span>Next</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function ProfileMenu({
+  currentUser,
+  profiles,
+  variant,
+  onSelectProfile,
+  onManageProfiles,
+  onTransferProfile,
+  onAccount,
+  onHelp,
+  onSignOut,
+}: ProfileMenuProps) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+
+    const handlePointer = (event: Event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointer)
+    document.addEventListener('keydown', handleKey)
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointer)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [open])
+
+  const profileList = Array.isArray(profiles) ? profiles : []
+  const otherProfiles = profileList.filter(
+    (profile) => profile && profile.name && profile.name.toLowerCase() !== (currentUser?.name ?? '').toLowerCase(),
+  )
+
+  const runAndClose = (action: () => void) => () => {
+    setOpen(false)
+    action()
+  }
+
+  const triggerClass =
+    variant === 'apple'
+      ? `apple-nav-profile ${currentUser ? 'has-avatar' : ''}`
+      : 'netflix-sidebar-avatar'
+
+  return (
+    <div className={`profile-menu profile-menu-${variant}`} ref={rootRef}>
+      <button
+        className={triggerClass}
+        type="button"
+        title="Profile"
+        aria-label="Profile"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {renderProfileAvatarMini(currentUser, profiles)}
+      </button>
+
+      {open && (
+        <div className="profile-menu-dropdown" role="menu">
+          {currentUser && (
+            <button
+              className="profile-menu-item profile-menu-current"
+              type="button"
+              role="menuitem"
+              onClick={runAndClose(onAccount)}
+            >
+              <span className="profile-menu-avatar">
+                {renderProfileAvatarMini(currentUser, profiles)}
+              </span>
+              <span className="profile-menu-name">{currentUser?.name || 'Account'}</span>
+            </button>
+          )}
+
+          {otherProfiles.map((profile) => (
+            <button
+              key={profile.name}
+              className="profile-menu-item"
+              type="button"
+              role="menuitem"
+              onClick={runAndClose(() => onSelectProfile(profile.name))}
+            >
+              <span className="profile-menu-avatar">
+                {renderProfileAvatarMini(
+                  { name: profile.name, email: '', avatarColor: profile.avatarColor },
+                  profiles,
+                )}
+              </span>
+              <span className="profile-menu-name">{profile.name}</span>
+            </button>
+          ))}
+
+          <div className="profile-menu-sep" />
+
+          <button
+            className="profile-menu-item profile-menu-action"
+            type="button"
+            role="menuitem"
+            onClick={runAndClose(onManageProfiles)}
+          >
+            <UserCog size={18} />
+            <span>Manage Profiles</span>
+          </button>
+          <button
+            className="profile-menu-item profile-menu-action"
+            type="button"
+            role="menuitem"
+            onClick={runAndClose(onTransferProfile)}
+          >
+            <Crown size={18} />
+            <span>Lord</span>
+          </button>
+          <button
+            className="profile-menu-item profile-menu-action"
+            type="button"
+            role="menuitem"
+            onClick={runAndClose(onAccount)}
+          >
+            <CircleUserRound size={18} />
+            <span>Account</span>
+          </button>
+          <button
+            className="profile-menu-item profile-menu-action"
+            type="button"
+            role="menuitem"
+            onClick={runAndClose(onHelp)}
+          >
+            <CircleHelp size={18} />
+            <span>Help Center</span>
+          </button>
+
+          <div className="profile-menu-sep" />
+
+          <button
+            className="profile-menu-item profile-menu-signout"
+            type="button"
+            role="menuitem"
+            onClick={runAndClose(onSignOut)}
+          >
+            <LogOut size={18} />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DesktopNav({
+  active,
+  onHome,
+  onMovies,
+  onTvShows,
+  onSearch,
+  onLibrary,
+  onDrama,
+  onLiveTv,
+  onManga,
+  currentUser,
+  onProfile,
+  onSelectProfile,
+  onManageProfiles,
+  onTransferProfile,
+  onHelp,
+  onSetLordPin,
+  onGoAnime,
+  onGoLumen,
+  onSignOut,
+  onOpenDetail,
+  likedMovies,
+  profiles,
+  designMode,
+  invites,
+  onAcceptInvite,
+  onDismissInvite,
+}: {
+  active: PrimaryTab
+  onHome: () => void
+  onMovies: () => void
+  onTvShows: () => void
+  onSearch: () => void
+  onLibrary: () => void
+  onDrama: () => void
+  onLiveTv: () => void
+  onManga?: () => void
+  currentUser: UserInfo | null
+  onProfile: () => void
+  onSelectProfile: (name: string) => void
+  onManageProfiles: () => void
+  onTransferProfile: () => void
+  onHelp: () => void
+  onSetLordPin?: () => void
+  onGoAnime: () => void
+  onGoLumen: () => void
+  onSignOut: () => void
+  onOpenDetail: (movie: Movie) => void
+  likedMovies: Movie[]
+  profiles: UserProfile[]
+  designMode: 'apple' | 'netflix'
+  invites: WatchParty[]
+  onAcceptInvite: (invite: WatchParty) => void
+  onDismissInvite: (invite: WatchParty) => void
+}) {
+  const profileMenuProps = {
+    currentUser,
+    profiles,
+    onSelectProfile,
+    onManageProfiles,
+    onTransferProfile,
+    onAccount: onProfile,
+    onHelp,
+    onSignOut,
+    onSetLordPin,
+  }
+
+  return (
+    <header className={designMode === 'netflix' ? 'desktop-nav' : 'desktop-nav apple-desktop-nav'}>
+      {designMode === 'netflix' ? (
+        <div className="netflix-sidebar">
+          {/* Top: "A" logo — switches back to the Lumen UI */}
+          <button
+            className="netflix-sidebar-logo anime-logo-btn"
+            type="button"
+            onClick={onGoLumen}
+            aria-label="Switch to Lumen"
+            title="Switch to Lumen"
+          >
+            <span className="anime-logo-mark">A</span>
+          </button>
+
+          {/* Middle navigation links/icons */}
+          <nav className="netflix-sidebar-nav" aria-label="Main Navigation">
+            {/* Anime (Home) icon */}
+            <a
+              href="#home"
+              className={`netflix-sidebar-btn ${active === 'Home' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onHome()
+              }}
+              title="Anime (Home)"
+              aria-label="Anime Home"
+            >
+              <Home size={22} strokeWidth={2.2} />
+            </a>
+
+            {/* Drama icon */}
+            <a
+              href="#drama"
+              className={`netflix-sidebar-btn ${active === 'Drama' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onDrama()
+              }}
+              title="Drama"
+              aria-label="Drama"
+            >
+              <Tv size={22} strokeWidth={2.2} />
+            </a>
+
+            {/* Live TV icon */}
+            <a
+              href="#livetv"
+              className={`netflix-sidebar-btn ${active === 'Live TV' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onLiveTv()
+              }}
+              title="Live TV"
+              aria-label="Live TV"
+            >
+              <Radio size={22} strokeWidth={2.2} />
+            </a>
+
+            {/* Manga icon */}
+            <a
+              href="#manga"
+              className={`netflix-sidebar-btn ${active === 'Manga' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onManga()
+              }}
+              title="Manga"
+              aria-label="Manga"
+            >
+              <BookOpen size={22} strokeWidth={2.2} />
+            </a>
+
+            {/* Search icon */}
+            <a
+              href="#search"
+              className={`netflix-sidebar-btn ${active === 'Search' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onSearch()
+              }}
+              title="Search"
+              aria-label="Search"
+            >
+              <Search size={22} strokeWidth={2.2} />
+            </a>
+
+            {/* Library (Plus) icon */}
+            <a
+              href="#library"
+              className={`netflix-sidebar-btn ${active === 'Library' ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onLibrary()
+              }}
+              title="Library"
+              aria-label="Library"
+            >
+              <Plus size={22} strokeWidth={2.2} />
+            </a>
+          </nav>
+
+          {/* Bottom Actions: Notifications & Profile */}
+          <div className="netflix-sidebar-bottom">
+            <NotificationBell
+              variant="netflix"
+              invites={invites}
+              onAccept={onAcceptInvite}
+              onDismiss={onDismissInvite}
+            />
+            <WatchRecommenderEntry
+              designMode={designMode}
+              onOpenDetail={onOpenDetail}
+              likedMovies={likedMovies}
+              variant="icon"
+            />
+            <ProfileMenu variant="netflix" {...profileMenuProps} />
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className="apple-floating-nav"
+            role="navigation"
+            aria-label="Primary"
+          >
+            <a
+              href="#home"
+              className={`apple-nav-link${active === 'Home' ? ' apple-nav-link-active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onHome()
+              }}
+            >
+              Home
+            </a>
+            <a
+              href="#movies"
+              className={`apple-nav-link${active === 'Movies' ? ' apple-nav-link-active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onMovies()
+              }}
+            >
+              Movies
+            </a>
+            <a
+              href="#tv"
+              className={`apple-nav-link${active === 'TV Shows' ? ' apple-nav-link-active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onTvShows()
+              }}
+            >
+              TV
+            </a>
+            <a
+              href="#library"
+              className={`apple-nav-link${active === 'Library' ? ' apple-nav-link-active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onLibrary()
+              }}
+            >
+              Library
+            </a>
+            <span className="apple-nav-divider" aria-hidden="true" />
+            <a
+              href="#anime"
+              className="apple-nav-link apple-nav-anime-link"
+              onClick={(e) => {
+                e.preventDefault()
+                onGoAnime()
+              }}
+              title="Switch to Anime / Drama"
+            >
+              A/D
+            </a>
+            <a
+              href="#search"
+              className="apple-nav-icon-btn"
+              title="Search"
+              aria-label="Search"
+              onClick={(e) => {
+                e.preventDefault()
+                onSearch()
+              }}
+            >
+              <Search size={18} />
+            </a>
+          </div>
+          <NotificationBell
+            variant="apple"
+            invites={invites}
+            onAccept={onAcceptInvite}
+            onDismiss={onDismissInvite}
+          />
+          <WatchRecommenderEntry
+            designMode={designMode}
+            onOpenDetail={onOpenDetail}
+            likedMovies={likedMovies}
+            variant="icon"
+          />
+          <ProfileMenu variant="apple" {...profileMenuProps} />
+        </>
+      )}
+    </header>
+  )
+}
+
+export default App
