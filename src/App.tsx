@@ -368,7 +368,6 @@ const ADULT_ONLY_PROVIDER_IDS = new Set([
 ])
 
 const ANIME_ONLY_PROVIDER_IDS = new Set([
-  'filmu',
   'nhdapi',
   'yenime',
   'clickhost',
@@ -397,7 +396,7 @@ function buildMovieSmartServerCandidates(
     if (isAnimeMovie) {
       return movie.tmdbId ? true : isAnimeProv
     }
-    return !isAnimeProv || provider.id === 'filmu' || provider.id === 'nhdapi'
+    return !isAnimeProv || provider.id === 'nhdapi'
   })
 
   const ordered = preferredProviderId
@@ -769,12 +768,10 @@ const searchCategories = [
 
 function isStreamProvider(value: string | null): value is StreamProvider {
   return (
+    value === 'bingeapi' ||
     value === 'vidrift' ||
     value === 'rivestream' ||
     value === 'cinesrc' ||
-    value === 'embedapi' ||
-    value === 'vidphantom' ||
-    value === 'mgeb' ||
     value === 'vidcore' ||
     value === 'autoembed' ||
     value === 'vsembed' ||
@@ -782,7 +779,6 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'embedwave' ||
     value === 'primesrc' ||
     value === 'embedmaster' ||
-    value === 'filmu' ||
     value === 'nhdapi' ||
     value === 'yenime' ||
     value === 'vidsync' ||
@@ -9959,16 +9955,16 @@ function WatchScreen({
   }, [movie.id])
 
   const isAdmin = isMainAccount(currentUser?.email || currentUserEmail)
-  const animeProviderIds: StreamProvider[] = ['filmu', 'nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
+  const animeProviderIds: StreamProvider[] = ['nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
   const mainstreamProviders: StreamProvider[] = [
-    'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
-    'cinesrc', 'embedapi', 'vidphantom', 'mgeb', 'autoembed', 'primesrc', 'embedmaster', 'filmu'
+    'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+    'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
   ]
   const disabledList = disabledServers || []
   const starProvider = (starredServer && isStreamProvider(starredServer) && (isAdmin || !disabledList.includes(starredServer))) ? (starredServer as StreamProvider) : null
 
   const enabledMainstreamFallback = mainstreamProviders.find((p) => !disabledList.includes(p)) ?? defaultStreamProvider
-  const enabledAnimeFallback = animeProviderIds.find((p) => !disabledList.includes(p)) ?? 'filmu'
+  const enabledAnimeFallback = animeProviderIds.find((p) => !disabledList.includes(p)) ?? 'nhdapi'
 
   const rawChosenProvider: StreamProvider = activeProviderOverride ?? (starProvider ?? (isStreamProvider(streamProvider) ? streamProvider : defaultStreamProvider))
 
@@ -9998,7 +9994,7 @@ function WatchScreen({
                       : (starProvider && animeProviderIds.includes(starProvider))
                         ? starProvider
                         : enabledAnimeFallback
-                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'vidrift' || chosenProvider === 'filmu' || chosenProvider === 'nhdapi' || chosenProvider === 'rivestream' || chosenProvider === 'cinesrc' || chosenProvider === 'embedapi' || chosenProvider === 'vidphantom' || chosenProvider === 'mgeb' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'rivestream' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
                     ? chosenProvider
                     : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
@@ -10714,7 +10710,10 @@ function WatchScreen({
         const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
         if (!data || typeof data !== 'object') return
 
-        const time = Number(data.currentTime ?? data.time ?? data.progress ?? data.data?.currentTime ?? data.data?.time)
+        const bingeTime = data.source === 'bingeapi_player' && (data.event === 'time' || data.event === 'seek')
+          ? data.info
+          : undefined
+        const time = Number(bingeTime ?? data.currentTime ?? data.time ?? data.progress ?? data.data?.currentTime ?? data.data?.time)
         const dur = Number(data.duration ?? data.total ?? data.data?.duration)
         const eventType = String(data.event ?? data.type ?? data.action ?? '').toLowerCase()
 
@@ -11303,14 +11302,14 @@ function WatchScreen({
       const moreYtItems: YtPhubCardItem[] = moreVideos.map((m, idx) => {
         const channelName = cleanHtmlEntities(
           m.genres?.[0] ||
-            m.label ||
-            (isAdultEmbedVideo
-              ? 'PHub 1'
-              : isPhub4Video
-                ? getServerDisplayName({ id: 'phub4', name: 'Adult' }, serverNames)
-                : isPhub3Video
-                  ? getServerDisplayName({ id: 'eporner', name: 'Indian' }, serverNames)
-                  : getServerDisplayName({ id: 'upload18', name: 'Porn' }, serverNames)),
+          m.label ||
+          (isAdultEmbedVideo
+            ? 'PHub 1'
+            : isPhub4Video
+              ? getServerDisplayName({ id: 'phub4', name: 'Adult' }, serverNames)
+              : isPhub3Video
+                ? getServerDisplayName({ id: 'eporner', name: 'Indian' }, serverNames)
+                : getServerDisplayName({ id: 'upload18', name: 'Porn' }, serverNames)),
         )
         const duration =
           m.runtime && m.runtime !== '4K' && m.runtime !== 'HD' ? m.runtime : undefined
@@ -11420,7 +11419,7 @@ function WatchScreen({
                 tmdbEp?.runtime,
                 episodeRuntime(movie, season, number),
               )
-            const providerName = currentProvider?.name || 'Filmu'
+            const providerName = currentProvider?.name || 'BingeAPI'
             const audioText = movie.isAnime ? 'English Sub' : 'English'
 
             // Check episode progress for YouTube-style progress bar
@@ -11795,7 +11794,8 @@ function WatchScreen({
           // MegaBuzz and MegaVid require a referer; every other embed is
           // sent with no referer for privacy.
           referrerPolicy={
-            activeProviderId === 'megabuzz' ||
+            activeProviderId === 'bingeapi' ||
+              activeProviderId === 'megabuzz' ||
               activeProviderId === 'megavid' ||
               activeProviderId === 'phubplay' ||
               activeProviderId === 'upload18' ||
@@ -11807,7 +11807,7 @@ function WatchScreen({
               : 'no-referrer'
           }
           sandbox={
-            streamSandboxEnabled && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'phub4'
+            streamSandboxEnabled && activeProviderId !== 'bingeapi' && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'phub4'
               ? 'allow-forms allow-presentation allow-same-origin allow-scripts'
               : undefined
           }
@@ -12066,7 +12066,7 @@ function WatchScreen({
                                     return false
                                   }
                                   const isAnimeProvider = animeProviderIds.includes(provider.id)
-                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
+                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi')
                                 })
 
                   const mirrorSwitcher = isAdultEmbedVideo ? (
@@ -12260,7 +12260,7 @@ function WatchScreen({
                                     return false
                                   }
                                   const isAnimeProvider = animeProviderIds.includes(provider.id)
-                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi')
+                                  return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi')
                                 })
 
                   return filteredOptions.map((provider) => {
@@ -13624,7 +13624,7 @@ export function LoginScreen({
                           const displayName = getServerDisplayName(provider, serverNames)
                           const hasCustomName = Boolean(
                             serverNames?.[provider.id]?.trim() &&
-                              serverNames[provider.id].trim() !== provider.name,
+                            serverNames[provider.id].trim() !== provider.name,
                           )
                           const isEditing = editingServerId === provider.id
 

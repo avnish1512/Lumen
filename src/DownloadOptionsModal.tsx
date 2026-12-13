@@ -79,6 +79,12 @@ const MOVIE_SERVERS: ServerOption[] = [
     recommended: true,
   },
   {
+    id: 'bingeapi',
+    name: 'BingeAPI',
+    badge: '4K',
+    description: '4K multi-server player with TMDB, IMDb & 42 subtitle languages',
+  },
+  {
     id: 'rivestream',
     name: 'Rivestream',
     badge: 'Multi-CDN',
@@ -89,12 +95,6 @@ const MOVIE_SERVERS: ServerOption[] = [
     name: 'CineSrc',
     badge: '1080p',
     description: 'High-speed movies & TV series stream provider',
-  },
-  {
-    id: 'embedapi',
-    name: 'EmbedAPI',
-    badge: 'Direct Stream',
-    description: 'Direct video scraper with multiple origins',
   },
   {
     id: 'primesrc',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStreamUrl, streamProviderOptions } from './tmdb'
+import { buildBingeApiUrl, buildStreamUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
 import type { Movie } from './omdb'
 
 describe('CineSrc server integration', () => {
@@ -105,27 +105,29 @@ describe('CineSrc server integration', () => {
     expect(url).toBe('https://cinesrc.st/embed/tv/1396?s=1&e=1&color=%2347A8FF&autonext=true&autoskip=true')
   })
 
-  it('includes EmbedAPI in streamProviderOptions', () => {
-    const embedApiOption = streamProviderOptions.find((p) => p.id === 'embedapi')
-    expect(embedApiOption).toBeDefined()
-    expect(embedApiOption?.name).toBe('EmbedAPI')
-    expect(embedApiOption?.logo).toBe('EA')
+  it('includes BingeAPI as default server in streamProviderOptions', () => {
+    expect(defaultStreamProvider).toBe('bingeapi')
+    expect(isStreamProvider('bingeapi')).toBe(true)
+    const bingeOption = streamProviderOptions.find((p) => p.id === 'bingeapi')
+    expect(bingeOption).toBeDefined()
+    expect(bingeOption?.name).toBe('BingeAPI')
+    expect(bingeOption?.logo).toBe('BA')
   })
 
-  it('builds valid EmbedAPI embed URL for a movie', () => {
-    const movie: Movie = {
-      id: 'movie-94997',
-      tmdbId: 94997,
+  it('builds valid BingeAPI embed URL for TMDB and IMDb movies', () => {
+    const tmdbMovie: Movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
       tmdbType: 'movie',
       rank: 1,
-      title: 'Sample Movie',
-      logoTitle: 'Sample Movie',
+      title: 'Inception',
+      logoTitle: 'Inception',
       label: 'Feature Film',
       type: 'Movie',
-      genres: ['Action'],
-      year: '2026',
-      runtime: '120 min',
-      rating: '8.5',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
       maturity: 'PG-13',
       progress: 0,
       hero: '',
@@ -133,32 +135,44 @@ describe('CineSrc server integration', () => {
       still: '',
       synopsis: 'A test movie synopsis',
       cast: [],
-      director: 'Director',
+      director: 'Christopher Nolan',
       awards: '',
       boxOffice: '',
       ratings: [],
     }
+    const imdbMovie: Movie = {
+      ...tmdbMovie,
+      id: 'tt1375666',
+      tmdbId: undefined,
+    }
 
-    const url = buildStreamUrl(movie, 'embedapi')
-    expect(url).toBe('https://watch.embed-api.stream/embed/movie/94997')
+    expect(buildBingeApiUrl(tmdbMovie)).toBe(
+      'https://bingeapi.st/embed/movie/27205?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
+    )
+    expect(buildStreamUrl(tmdbMovie, 'bingeapi')).toBe(
+      'https://bingeapi.st/embed/movie/27205?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
+    )
+    expect(buildStreamUrl(imdbMovie, 'bingeapi')).toBe(
+      'https://bingeapi.st/embed/movie/tt1375666?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
+    )
   })
 
-  it('builds valid EmbedAPI embed URL for a TV show with season and episode', () => {
+  it('builds valid BingeAPI embed URL for TV shows and clamps season/episode >= 1', () => {
     const tvShow: Movie = {
-      id: 'tv-94997',
-      tmdbId: 94997,
+      id: 'tv-1396',
+      tmdbId: 1396,
       tmdbType: 'tv',
-      streamSeason: 1,
-      streamEpisode: 1,
+      streamSeason: 2,
+      streamEpisode: 5,
       rank: 1,
-      title: 'Sample TV',
-      logoTitle: 'Sample TV',
+      title: 'Breaking Bad',
+      logoTitle: 'Breaking Bad',
       label: 'TV Series',
       type: 'Series',
       genres: ['Drama'],
-      year: '2022',
+      year: '2008',
       runtime: '45 min',
-      rating: '8.5',
+      rating: '9.5',
       maturity: 'TV-MA',
       progress: 0,
       hero: '',
@@ -166,156 +180,25 @@ describe('CineSrc server integration', () => {
       still: '',
       synopsis: 'TV synopsis',
       cast: [],
-      director: 'Director',
+      director: 'Vince Gilligan',
       awards: '',
       boxOffice: '',
       ratings: [],
     }
-
-    const url = buildStreamUrl(tvShow, 'embedapi')
-    expect(url).toBe('https://watch.embed-api.stream/embed/tv/94997/1/1')
-  })
-
-  it('includes VidPhantom in streamProviderOptions', () => {
-    const vidPhantomOption = streamProviderOptions.find((p) => p.id === 'vidphantom')
-    expect(vidPhantomOption).toBeDefined()
-    expect(vidPhantomOption?.name).toBe('VidPhantom')
-    expect(vidPhantomOption?.logo).toBe('VP')
-  })
-
-  it('builds valid VidPhantom embed URL for a movie', () => {
-    const movie: Movie = {
-      id: 'movie-666243',
-      tmdbId: 666243,
-      tmdbType: 'movie',
-      rank: 1,
-      title: 'Sample Movie',
-      logoTitle: 'Sample Movie',
-      label: 'Feature Film',
-      type: 'Movie',
-      genres: ['Action'],
-      year: '2026',
-      runtime: '120 min',
-      rating: '8.5',
-      maturity: 'PG-13',
-      progress: 0,
-      hero: '',
-      poster: '',
-      still: '',
-      synopsis: 'A test movie synopsis',
-      cast: [],
-      director: 'Director',
-      awards: '',
-      boxOffice: '',
-      ratings: [],
+    const specialTvShow: Movie = {
+      ...tvShow,
+      id: 'tt0903747',
+      tmdbId: undefined,
+      streamSeason: 0,
+      streamEpisode: 0,
     }
 
-    const url = buildStreamUrl(movie, 'vidphantom')
-    expect(url).toBe('https://vidphantom.com/movie/666243')
-  })
-
-  it('builds valid VidPhantom embed URL for a TV show with season and episode', () => {
-    const tvShow: Movie = {
-      id: 'tv-94997',
-      tmdbId: 94997,
-      tmdbType: 'tv',
-      streamSeason: 1,
-      streamEpisode: 1,
-      rank: 1,
-      title: 'Sample TV',
-      logoTitle: 'Sample TV',
-      label: 'TV Series',
-      type: 'Series',
-      genres: ['Drama'],
-      year: '2022',
-      runtime: '45 min',
-      rating: '8.5',
-      maturity: 'TV-MA',
-      progress: 0,
-      hero: '',
-      poster: '',
-      still: '',
-      synopsis: 'TV synopsis',
-      cast: [],
-      director: 'Director',
-      awards: '',
-      boxOffice: '',
-      ratings: [],
-    }
-
-    const url = buildStreamUrl(tvShow, 'vidphantom')
-    expect(url).toBe('https://vidphantom.com/tv/94997/1/1')
-  })
-
-  it('includes Mgeb in streamProviderOptions', () => {
-    const mgebOption = streamProviderOptions.find((p) => p.id === 'mgeb')
-    expect(mgebOption).toBeDefined()
-    expect(mgebOption?.name).toBe('Mgeb')
-    expect(mgebOption?.logo).toBe('MG')
-  })
-
-  it('builds valid Mgeb embed URL for a movie', () => {
-    const movie: Movie = {
-      id: 'movie-666243',
-      tmdbId: 666243,
-      tmdbType: 'movie',
-      rank: 1,
-      title: 'Sample Movie',
-      logoTitle: 'Sample Movie',
-      label: 'Feature Film',
-      type: 'Movie',
-      genres: ['Action'],
-      year: '2026',
-      runtime: '120 min',
-      rating: '8.5',
-      maturity: 'PG-13',
-      progress: 0,
-      hero: '',
-      poster: '',
-      still: '',
-      synopsis: 'A test movie synopsis',
-      cast: [],
-      director: 'Director',
-      awards: '',
-      boxOffice: '',
-      ratings: [],
-    }
-
-    const url = buildStreamUrl(movie, 'mgeb')
-    expect(url).toBe('https://mgeb.top/embed/666243')
-  })
-
-  it('builds valid Mgeb embed URL for a TV show with season and episode', () => {
-    const tvShow: Movie = {
-      id: 'tv-94997',
-      tmdbId: 94997,
-      tmdbType: 'tv',
-      streamSeason: 1,
-      streamEpisode: 1,
-      rank: 1,
-      title: 'Sample TV',
-      logoTitle: 'Sample TV',
-      label: 'TV Series',
-      type: 'Series',
-      genres: ['Drama'],
-      year: '2022',
-      runtime: '45 min',
-      rating: '8.5',
-      maturity: 'TV-MA',
-      progress: 0,
-      hero: '',
-      poster: '',
-      still: '',
-      synopsis: 'TV synopsis',
-      cast: [],
-      director: 'Director',
-      awards: '',
-      boxOffice: '',
-      ratings: [],
-    }
-
-    const url = buildStreamUrl(tvShow, 'mgeb')
-    expect(url).toBe('https://mgeb.top/embed/94997/1/1')
+    expect(buildStreamUrl(tvShow, 'bingeapi')).toBe(
+      'https://bingeapi.st/embed/tv/1396/2/5?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
+    )
+    expect(buildStreamUrl(specialTvShow, 'bingeapi')).toBe(
+      'https://bingeapi.st/embed/tv/tt0903747/1/1?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
+    )
   })
 
   it('builds valid NHD embed URL for a movie and TV show', () => {

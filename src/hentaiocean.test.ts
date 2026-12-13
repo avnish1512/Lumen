@@ -1029,7 +1029,7 @@ describe('Hentai Ocean integration', () => {
 
     // Must strictly only have 'upload18' server
     expect(filteredOptions.map((p) => p.id)).toEqual(['upload18'])
-    expect(filteredOptions.some((p) => p.id === 'rivestream' || p.id === 'filmu' || p.id === 'nhdapi' || p.id === 'cinesrc')).toBe(false)
+    expect(filteredOptions.some((p) => p.id === 'bingeapi' || p.id === 'rivestream' || p.id === 'nhdapi' || p.id === 'cinesrc')).toBe(false)
   })
 })
 

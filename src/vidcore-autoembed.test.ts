@@ -174,40 +174,40 @@ describe('New streaming servers integration (VidCore, AutoEmbed, VSEmbed, VidSrc
 
   it('builds valid AutoEmbed embed URL for a movie with TMDB id', () => {
     const url = buildAutoEmbedUrl(sampleMovie)
-    expect(url).toBe('https://player.autoembed.cc/embed/movie/359410')
-    expect(buildStreamUrl(sampleMovie, 'autoembed')).toBe('https://player.autoembed.cc/embed/movie/359410')
+    expect(url).toBe('https://autoembed.me/movie/tmdb/359410')
+    expect(buildStreamUrl(sampleMovie, 'autoembed')).toBe('https://autoembed.me/movie/tmdb/359410')
   })
 
   it('builds valid AutoEmbed embed URL for a movie with IMDB id', () => {
     const url = buildAutoEmbedUrl(imdbMovie)
-    expect(url).toBe('https://player.autoembed.cc/embed/movie/tt3359350')
-    expect(buildStreamUrl(imdbMovie, 'autoembed')).toBe('https://player.autoembed.cc/embed/movie/tt3359350')
+    expect(url).toBe('https://autoembed.me/movie/imdb/tt3359350')
+    expect(buildStreamUrl(imdbMovie, 'autoembed')).toBe('https://autoembed.me/movie/imdb/tt3359350')
   })
 
   it('builds valid AutoEmbed embed URL for a TV show with TMDB id', () => {
     const url = buildAutoEmbedUrl(sampleTvShow)
-    expect(url).toBe('https://player.autoembed.cc/embed/tv/1396/1/1')
-    expect(buildStreamUrl(sampleTvShow, 'autoembed')).toBe('https://player.autoembed.cc/embed/tv/1396/1/1')
+    expect(url).toBe('https://autoembed.me/tv/tmdb/1396-1-1')
+    expect(buildStreamUrl(sampleTvShow, 'autoembed')).toBe('https://autoembed.me/tv/tmdb/1396-1-1')
   })
 
   it('builds valid AutoEmbed embed URL for a TV show with IMDB id', () => {
     const url = buildAutoEmbedUrl(imdbTvShow)
-    expect(url).toBe('https://player.autoembed.cc/embed/tv/tt0903747/1/1')
-    expect(buildStreamUrl(imdbTvShow, 'autoembed')).toBe('https://player.autoembed.cc/embed/tv/tt0903747/1/1')
+    expect(url).toBe('https://autoembed.me/tv/imdb/tt0903747-1-1')
+    expect(buildStreamUrl(imdbTvShow, 'autoembed')).toBe('https://autoembed.me/tv/imdb/tt0903747-1-1')
   })
 
   it('builds valid VSEmbed embed URL for a movie with IMDB id', () => {
     const movie: Movie = { ...imdbMovie, id: 'tt1300854' }
     const url = buildVSEmbedUrl(movie)
-    expect(url).toBe('https://vsembed.ru/embed/movie/tt1300854')
-    expect(buildStreamUrl(movie, 'vsembed')).toBe('https://vsembed.ru/embed/movie/tt1300854')
+    expect(url).toBe('https://vidsrcme.su/embed/movie/tt1300854')
+    expect(buildStreamUrl(movie, 'vsembed')).toBe('https://vidsrcme.su/embed/movie/tt1300854')
   })
 
   it('builds valid VSEmbed embed URL for a TV show with TMDB id', () => {
     const tv: Movie = { ...sampleTvShow, tmdbId: 1399, streamSeason: 1, streamEpisode: 1 }
     const url = buildVSEmbedUrl(tv)
-    expect(url).toBe('https://vsembed.ru/embed/tv/1399/1/1')
-    expect(buildStreamUrl(tv, 'vsembed')).toBe('https://vsembed.ru/embed/tv/1399/1/1')
+    expect(url).toBe('https://vidsrcme.su/embed/tv/1399/1/1')
+    expect(buildStreamUrl(tv, 'vsembed')).toBe('https://vidsrcme.su/embed/tv/1399/1/1')
   })
 
   it('builds valid VidSrc Buzz embed URL for a movie with IMDB id', () => {

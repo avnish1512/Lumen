@@ -10,19 +10,16 @@ export type TmdbMatch = {
 }
 
 export type StreamProvider =
+  | 'bingeapi'
   | 'vidrift'
   | 'primesrc'
   | 'embedmaster'
   | 'cinesrc'
-  | 'embedapi'
-  | 'vidphantom'
-  | 'mgeb'
   | 'vidcore'
   | 'autoembed'
   | 'vsembed'
   | 'vidsrcbuzz'
   | 'embedwave'
-  | 'filmu'
   | 'nhdapi'
   | 'yenime'
   | 'rivestream'
@@ -42,12 +39,10 @@ export type StreamProvider =
 
 export function isStreamProvider(value: string | null | undefined): value is StreamProvider {
   return (
+    value === 'bingeapi' ||
     value === 'vidrift' ||
     value === 'rivestream' ||
     value === 'cinesrc' ||
-    value === 'embedapi' ||
-    value === 'vidphantom' ||
-    value === 'mgeb' ||
     value === 'vidcore' ||
     value === 'autoembed' ||
     value === 'vsembed' ||
@@ -55,7 +50,6 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'embedwave' ||
     value === 'primesrc' ||
     value === 'embedmaster' ||
-    value === 'filmu' ||
     value === 'nhdapi' ||
     value === 'yenime' ||
     value === 'vidsync' ||
@@ -160,9 +154,15 @@ const emptyMediaCollection: MediaCollection = {
   top: [],
 }
 
-export const defaultStreamProvider: StreamProvider = 'rivestream'
+export const defaultStreamProvider: StreamProvider = 'bingeapi'
 
 export const streamProviderOptions: StreamProviderOption[] = [
+  {
+    id: 'bingeapi',
+    name: 'BingeAPI',
+    logo: 'BA',
+    description: 'Movies & TV · 4K Multi-Server',
+  },
   {
     id: 'vidrift',
     name: 'VidRift',
@@ -180,24 +180,6 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'CineSrc',
     logo: 'CS',
     description: 'Movies & TV · Fast Stream',
-  },
-  {
-    id: 'embedapi',
-    name: 'EmbedAPI',
-    logo: 'EA',
-    description: 'Movies & TV · Direct',
-  },
-  {
-    id: 'vidphantom',
-    name: 'VidPhantom',
-    logo: 'VP',
-    description: 'Movies & TV · Direct',
-  },
-  {
-    id: 'mgeb',
-    name: 'Mgeb',
-    logo: 'MG',
-    description: 'Dubbed · Movies & TV',
   },
   {
     id: 'vidcore',
@@ -240,12 +222,6 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'EmbedMaster',
     logo: 'EM',
     description: 'Movies & TV',
-  },
-  {
-    id: 'filmu',
-    name: 'Filmu',
-    logo: 'FM',
-    description: 'Movies, TV & Anime',
   },
   {
     id: 'nhdapi',
@@ -631,6 +607,39 @@ function buildEmbedMasterUrl(movie: Movie) {
   return `https://embedmaster.link/movie/${identifier}`
 }
 
+export function buildBingeApiUrl(movie: Movie): string {
+  const identifier = movie.tmdbId
+    ? String(movie.tmdbId)
+    : movie.id && movie.id.startsWith('tt')
+      ? movie.id
+      : ''
+  if (!identifier) {
+    return ''
+  }
+
+  const params = new URLSearchParams({
+    autoplay: '1',
+    color: streamTheme,
+    theme: 'dark',
+    episodes: '0',
+    next: '0',
+    right_click: '0',
+  })
+
+  if (
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+  ) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    const episode = Math.max(1, movie.streamEpisode ?? 1)
+    return `https://bingeapi.st/embed/tv/${encodeURIComponent(identifier)}/${season}/${episode}?${params}`
+  }
+
+  return `https://bingeapi.st/embed/movie/${encodeURIComponent(identifier)}?${params}`
+}
+
 function buildCineSrcUrl(movie: Movie) {
   if (!movie.tmdbId) {
     return ''
@@ -645,51 +654,6 @@ function buildCineSrcUrl(movie: Movie) {
   }
 
   return `https://cinesrc.st/embed/movie/${movie.tmdbId}?color=${color}`
-}
-
-function buildEmbedApiUrl(movie: Movie) {
-  const identifier = movie.tmdbId ? String(movie.tmdbId) : (movie.id.startsWith('tt') ? movie.id : '')
-  if (!identifier) {
-    return ''
-  }
-
-  if (movie.tmdbType === 'tv') {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
-    return `https://watch.embed-api.stream/embed/tv/${identifier}/${season}/${episode}`
-  }
-
-  return `https://watch.embed-api.stream/embed/movie/${identifier}`
-}
-
-function buildVidPhantomUrl(movie: Movie) {
-  const identifier = movie.tmdbId ? String(movie.tmdbId) : (movie.id.startsWith('tt') ? movie.id : '')
-  if (!identifier) {
-    return ''
-  }
-
-  if (movie.tmdbType === 'tv') {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
-    return `https://vidphantom.com/tv/${identifier}/${season}/${episode}`
-  }
-
-  return `https://vidphantom.com/movie/${identifier}`
-}
-
-function buildMgebUrl(movie: Movie) {
-  const identifier = movie.tmdbId ? String(movie.tmdbId) : (movie.id.startsWith('tt') ? movie.id : '')
-  if (!identifier) {
-    return ''
-  }
-
-  if (movie.tmdbType === 'tv') {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
-    return `https://mgeb.top/embed/${identifier}/${season}/${episode}`
-  }
-
-  return `https://mgeb.top/embed/${identifier}`
 }
 
 export function buildVidCoreUrl(movie: Movie): string {
@@ -713,8 +677,11 @@ export function buildVidCoreUrl(movie: Movie): string {
 }
 
 export function buildAutoEmbedUrl(movie: Movie): string {
-  const identifier = movie.tmdbId ? String(movie.tmdbId) : (movie.id.startsWith('tt') ? movie.id : '')
-  if (!identifier) {
+  const hasTmdb = Boolean(movie.tmdbId)
+  const hasImdb = Boolean(movie.id && movie.id.startsWith('tt'))
+  const source = hasTmdb ? 'tmdb' : hasImdb ? 'imdb' : ''
+  const identifier = hasTmdb ? String(movie.tmdbId) : hasImdb ? movie.id : ''
+  if (!source || !identifier) {
     return ''
   }
 
@@ -726,10 +693,10 @@ export function buildAutoEmbedUrl(movie: Movie): string {
   ) {
     const season = movie.streamSeason ?? 1
     const episode = movie.streamEpisode ?? 1
-    return `https://player.autoembed.cc/embed/tv/${identifier}/${season}/${episode}`
+    return `https://autoembed.me/tv/${source}/${encodeURIComponent(identifier)}-${season}-${episode}`
   }
 
-  return `https://player.autoembed.cc/embed/movie/${identifier}`
+  return `https://autoembed.me/movie/${source}/${encodeURIComponent(identifier)}`
 }
 
 export function buildVSEmbedUrl(movie: Movie): string {
@@ -746,10 +713,10 @@ export function buildVSEmbedUrl(movie: Movie): string {
   ) {
     const season = movie.streamSeason ?? 1
     const episode = movie.streamEpisode ?? 1
-    return `https://vsembed.ru/embed/tv/${identifier}/${season}/${episode}`
+    return `https://vidsrcme.su/embed/tv/${identifier}/${season}/${episode}`
   }
 
-  return `https://vsembed.ru/embed/movie/${identifier}`
+  return `https://vidsrcme.su/embed/movie/${identifier}`
 }
 
 export function buildVidSrcBuzzUrl(movie: Movie): string {
@@ -963,39 +930,6 @@ export function buildClickHostUrl(movie: Movie): string {
   const episode = movie.streamEpisode ?? 1
 
   return `https://embed-api.clickhost.xyz/embed/anime/${encodeURIComponent(identifier)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}`
-}
-
-function buildFilmuUrl(movie: Movie): string {
-  // 1. Anime with AniList ID
-  if (movie.anilistId) {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
-    return `https://embed.filmu.in/anime/${encodeURIComponent(movie.anilistId)}/${season}/${episode}`
-  }
-
-  // 2. TV Show (TMDB / IMDb)
-  const isTv =
-    movie.tmdbType === 'tv' ||
-    movie.type === 'series' ||
-    typeof movie.streamSeason === 'number'
-  const mediaId = movie.tmdbId
-    ? String(movie.tmdbId)
-    : movie.id && movie.id.startsWith('tt')
-      ? movie.id
-      : ''
-
-  if (isTv && mediaId) {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
-    return `https://embed.filmu.in/tv/${encodeURIComponent(mediaId)}/${season}/${episode}`
-  }
-
-  // 3. Movie (TMDB / IMDb)
-  if (mediaId) {
-    return `https://embed.filmu.in/movie/${encodeURIComponent(mediaId)}`
-  }
-
-  return ''
 }
 
 export type SeasonEpisode = {
@@ -1312,6 +1246,10 @@ export function buildStreamUrl(
     return `https://upload18.net/play/index/xvidapi-${slug}`
   }
 
+  if (provider === 'bingeapi') {
+    return buildBingeApiUrl(movie)
+  }
+
   if (provider === 'vidrift') {
     return buildVidRiftUrl(movie)
   }
@@ -1356,18 +1294,6 @@ export function buildStreamUrl(
     return buildCineSrcUrl(movie)
   }
 
-  if (provider === 'embedapi') {
-    return buildEmbedApiUrl(movie)
-  }
-
-  if (provider === 'vidphantom') {
-    return buildVidPhantomUrl(movie)
-  }
-
-  if (provider === 'mgeb') {
-    return buildMgebUrl(movie)
-  }
-
   if (provider === 'vidcore') {
     return buildVidCoreUrl(movie)
   }
@@ -1392,10 +1318,6 @@ export function buildStreamUrl(
     return buildEmbedMasterUrl(movie)
   }
 
-  if (provider === 'filmu') {
-    return buildFilmuUrl(movie)
-  }
-
   if (provider === 'nhdapi') {
     return buildNhdUrl(movie)
   }
@@ -1416,5 +1338,5 @@ export function buildStreamUrl(
     return buildVidsyncUrl(movie)
   }
 
-  return buildRivestreamUrl(movie)
+  return buildBingeApiUrl(movie) || buildRivestreamUrl(movie)
 }

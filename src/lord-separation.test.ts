@@ -93,7 +93,7 @@ describe('Lord Section Separation from Apple and Netflix UI', () => {
     expect(isJavVideo).toBe(false)
     expect(isHentai).toBe(false)
 
-    const animeProviderIds = ['filmu', 'nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
+    const animeProviderIds = ['nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
     const isAnimeMovie = false
 
     const filteredOptions = isJavVideo
@@ -120,7 +120,7 @@ describe('Lord Section Separation from Apple and Netflix UI', () => {
                     ? badSisterMovie.tmdbId
                       ? true
                       : isAnimeProvider
-                    : !isAnimeProvider || provider.id === 'filmu' || provider.id === 'nhdapi'
+                    : !isAnimeProvider || provider.id === 'nhdapi'
                 })
 
     // Upload18 and other adult servers must NOT be present
@@ -129,9 +129,10 @@ describe('Lord Section Separation from Apple and Netflix UI', () => {
     expect(filteredOptions.some((p) => p.id === 'eporner')).toBe(false)
 
     // Mainstream servers for Apple UI must be present
+    expect(filteredOptions.some((p) => p.id === 'bingeapi')).toBe(true)
     expect(filteredOptions.some((p) => p.id === 'rivestream')).toBe(true)
     expect(filteredOptions.some((p) => p.id === 'vidrift')).toBe(true)
-    expect(filteredOptions.some((p) => p.id === 'filmu')).toBe(true)
+    expect(filteredOptions.some((p) => p.id === 'nhdapi')).toBe(true)
   })
 
   it('buildStreamUrl generates mainstream stream url rather than Upload18 for Bad Sister', () => {

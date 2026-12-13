@@ -84,12 +84,12 @@ describe('Admin Server Disabling feature', () => {
 
   it('automatically falls back to an enabled mainstream server if chosen provider is disabled', () => {
     const mainstreamProviders: StreamProvider[] = [
-      'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
-      'cinesrc', 'embedapi', 'vidphantom', 'mgeb', 'autoembed', 'primesrc', 'embedmaster', 'filmu'
+      'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+      'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
     ]
     const disabledList = ['autoembed']
     const isAdmin = false
-    const defaultStreamProvider: StreamProvider = 'rivestream'
+    const defaultStreamProvider: StreamProvider = 'bingeapi'
     const rawChosen: StreamProvider = 'autoembed'
 
     const enabledMainstreamFallback = mainstreamProviders.find((p) => !disabledList.includes(p)) ?? defaultStreamProvider
@@ -97,18 +97,18 @@ describe('Admin Server Disabling feature', () => {
       ? enabledMainstreamFallback
       : rawChosen
 
-    expect(chosenProvider).toBe('rivestream')
+    expect(chosenProvider).toBe('bingeapi')
     expect(chosenProvider).not.toBe('autoembed')
   })
 
   it('preserves admin selection even if the server is currently disabled', () => {
     const mainstreamProviders: StreamProvider[] = [
-      'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
-      'cinesrc', 'embedapi', 'vidphantom', 'mgeb', 'autoembed', 'primesrc', 'embedmaster', 'filmu'
+      'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+      'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
     ]
     const disabledList = ['autoembed']
     const isAdmin = true
-    const defaultStreamProvider: StreamProvider = 'rivestream'
+    const defaultStreamProvider: StreamProvider = 'bingeapi'
     const rawChosen: StreamProvider = 'autoembed'
 
     const enabledMainstreamFallback = mainstreamProviders.find((p) => !disabledList.includes(p)) ?? defaultStreamProvider

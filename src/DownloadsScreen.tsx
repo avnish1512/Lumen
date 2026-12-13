@@ -379,7 +379,7 @@ export function DownloadsScreen({
                     {item.title}
                   </h3>
                   {item.episodeTitle && <p className="download-episode-title">{item.episodeTitle}</p>}
-                  
+
                   <div className="download-meta-row">
                     {item.year && <span className="meta-tag">{item.year}</span>}
                     {item.runtime && (
