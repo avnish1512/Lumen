@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildBingeApiUrl, buildStreamUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
+import { buildBingeApiUrl, buildStreamUrl, buildVidoraUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
 import type { Movie } from './omdb'
 
 describe('CineSrc server integration', () => {
@@ -255,6 +255,70 @@ describe('CineSrc server integration', () => {
     expect(buildStreamUrl(imdbMovie, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/movie/tt1300854?autoplay=1')
     expect(buildStreamUrl(tmdbTv, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/tv/1399/1/1?autoplay=1&autonext=1')
     expect(buildStreamUrl(imdbTv, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/tv/tt0944947/1/1?autoplay=1&autonext=1')
+  })
+
+  it('includes Vidora in streamProviderOptions and builds movie, TV, and anime MAL URLs', () => {
+    expect(isStreamProvider('vidora')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'vidora')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('Vidora')
+    expect(option?.logo).toBe('VD')
+
+    const movie: Movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const tv: Movie = {
+      ...movie,
+      id: 'tv-1396',
+      tmdbId: 1396,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 2,
+      streamEpisode: 5,
+    }
+    const animeSub: Movie = {
+      ...movie,
+      id: 'anilist-16498',
+      tmdbId: undefined,
+      anilistId: 16498,
+      malId: 16498,
+      isAnime: true,
+      streamEpisode: 1,
+      streamLanguage: 'sub',
+    }
+    const animeDub: Movie = {
+      ...animeSub,
+      streamEpisode: 3,
+      streamLanguage: 'dub',
+    }
+
+    expect(buildVidoraUrl(movie)).toBe('https://vidora.ac/movie/27205')
+    expect(buildStreamUrl(movie, 'vidora')).toBe('https://vidora.ac/movie/27205')
+    expect(buildStreamUrl(tv, 'vidora')).toBe('https://vidora.ac/tv/1396/2/5')
+    expect(buildStreamUrl(animeSub, 'vidora')).toBe('https://vidora.ac/anime/16498/1/sub?fallback=true')
+    expect(buildStreamUrl(animeDub, 'vidora')).toBe('https://vidora.ac/anime/16498/3/dub?fallback=true')
   })
 
   it('builds valid NHD embed URL for a movie and TV show', () => {

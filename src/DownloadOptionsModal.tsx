@@ -91,6 +91,12 @@ const MOVIE_SERVERS: ServerOption[] = [
     description: 'Movies & TV with automatic subtitles and resume support',
   },
   {
+    id: 'vidora',
+    name: 'Vidora',
+    badge: 'HD · Fallback',
+    description: 'Movies, TV & Anime stream host with automatic fallback',
+  },
+  {
     id: 'cinesrc',
     name: 'CineSrc',
     badge: '1080p',
@@ -171,6 +177,12 @@ const ANIME_SERVERS: ServerOption[] = [
     name: 'MegaBuzz',
     badge: 'High Speed',
     description: 'Direct anime streaming mirror',
+  },
+  {
+    id: 'vidora',
+    name: 'Vidora',
+    badge: 'MAL · Sub/Dub',
+    description: 'Anime MAL stream with automatic fallback',
   },
 ]
 

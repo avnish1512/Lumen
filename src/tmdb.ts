@@ -12,6 +12,7 @@ export type TmdbMatch = {
 export type StreamProvider =
   | 'bingeapi'
   | 'vidsrcsh'
+  | 'vidora'
   | 'vidrift'
   | 'primesrc'
   | 'embedmaster'
@@ -41,6 +42,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
   return (
     value === 'bingeapi' ||
     value === 'vidsrcsh' ||
+    value === 'vidora' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
     value === 'vidcore' ||
@@ -168,6 +170,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'VidSrc.sh',
     logo: 'VSH',
     description: 'Movies & TV · Auto Subtitles',
+  },
+  {
+    id: 'vidora',
+    name: 'Vidora',
+    logo: 'VD',
+    description: 'Movies, TV & Anime · Fallback',
   },
   {
     id: 'vidrift',
@@ -923,6 +931,40 @@ export function buildMegaVidUrl(movie: Movie): string {
   return ''
 }
 
+export function buildVidoraUrl(movie: Movie): string {
+  const episode = Math.max(1, movie.streamEpisode ?? 1)
+  const subOrDub = movie.streamLanguage === 'dub' ? 'dub' : 'sub'
+
+  if ((movie.isAnime || movie.anilistId || movie.malId) && movie.malId) {
+    return `https://vidora.ac/anime/${encodeURIComponent(movie.malId)}/${episode}/${subOrDub}?fallback=true`
+  }
+
+  const tmdbId =
+    movie.tmdbId ??
+    (movie.id &&
+    !movie.id.startsWith('tt') &&
+    !movie.id.startsWith('anilist-') &&
+    !movie.id.startsWith('al-') &&
+    /^\d+$/.test(movie.id)
+      ? Number(movie.id)
+      : undefined)
+  if (!tmdbId || isNaN(tmdbId)) {
+    return ''
+  }
+
+  if (
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+  ) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    return `https://vidora.ac/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
+  }
+
+  return `https://vidora.ac/movie/${encodeURIComponent(tmdbId)}`
+}
+
 export function buildClickHostUrl(movie: Movie): string {
   const identifier = movie.tmdbId
     ? String(movie.tmdbId)
@@ -1336,6 +1378,10 @@ export function buildStreamUrl(
 
   if (provider === 'vidsrcsh') {
     return buildVidSrcShUrl(movie)
+  }
+
+  if (provider === 'vidora') {
+    return buildVidoraUrl(movie)
   }
 
   if (provider === 'multiembed-vip') {
