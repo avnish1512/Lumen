@@ -955,13 +955,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (req.method === 'DELETE' || body.action === 'delete' || body.action === 'remove') {
         const contentId = String(body.content_id || body.contentId || body.movieId || body.id || qv(req.query.content_id) || qv(req.query.movieId) || '').trim()
         const tmdbId = body.tmdb_id || body.tmdbId || qv(req.query.tmdb_id) || qv(req.query.tmdbId)
+        const imdbId = body.imdb_id || body.imdbId || qv(req.query.imdb_id) || qv(req.query.imdbId)
+        const extraDeleteIds: Array<string | number> = []
+        if (typeof tmdbId === 'string' || typeof tmdbId === 'number') extraDeleteIds.push(tmdbId)
+        if (typeof imdbId === 'string' || typeof imdbId === 'number') extraDeleteIds.push(imdbId)
         if (config && contentId) {
           try {
             await deleteUserWatchRecord(
               config,
               targetUserId,
               contentId,
-              typeof tmdbId === 'string' || typeof tmdbId === 'number' ? [tmdbId] : [],
+              extraDeleteIds,
               reqProfile || null,
             )
           } catch {}

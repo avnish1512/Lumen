@@ -1680,7 +1680,12 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
           if (req.method === 'GET') {
             const requestUrl = new URL(req.url ?? '/', 'http://localhost')
             const queryKey = (requestUrl.searchParams.get('key') ?? '').trim()
-            const targetUserId = authenticatedUserId || (queryKey.includes('::') ? queryKey.split('::')[0].toLowerCase() : (queryKey ? queryKey.toLowerCase() : ''))
+            const keyParts = queryKey ? queryKey.split('::') : []
+            const targetUserId = authenticatedUserId || (keyParts[0] ? keyParts[0].toLowerCase() : '')
+            let reqProfile = (requestUrl.searchParams.get('profile') ?? requestUrl.searchParams.get('profile_name') ?? '').trim()
+            if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
+              reqProfile = keyParts[1].trim()
+            }
 
             // Security check: if authenticated as user A, prevent accessing user B's history
             if (authenticatedUserId && queryKey) {
@@ -1713,7 +1718,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             if (config) {
               try {
                 if (targetUserId) {
-                  const resData = await fetchUserWatchProgress(config, targetUserId)
+                  const resData = await fetchUserWatchProgress(config, targetUserId, reqProfile || null)
                   records = resData.records
                   history = resData.history
                 } else if (queryKey) {
@@ -1743,8 +1748,20 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             const raw = Buffer.concat(chunks).toString('utf8')
             const body = raw ? (JSON.parse(raw) as Record<string, any>) : {}
             const requestUrl = new URL(req.url ?? '/', 'http://localhost')
+            const keyParts = body.key ? String(body.key).split('::') : (requestUrl.searchParams.get('key')?.split('::') ?? [])
 
-            const targetUserId = authenticatedUserId || (body.key ? String(body.key).split('::')[0].toLowerCase() : (body.user_id ? String(body.user_id).toLowerCase() : (requestUrl.searchParams.get('key')?.split('::')[0].toLowerCase() ?? '')))
+            const targetUserId = authenticatedUserId || (keyParts[0]?.toLowerCase() || (body.user_id ? String(body.user_id).toLowerCase() : ''))
+            let reqProfile = (
+              requestUrl.searchParams.get('profile') ??
+              requestUrl.searchParams.get('profile_name') ??
+              (body.profile ? String(body.profile) : '') ??
+              (body.profile_name ? String(body.profile_name) : '') ??
+              (body.record?.profile_name ? String(body.record.profile_name) : '') ??
+              ''
+            ).trim()
+            if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
+              reqProfile = keyParts[1].trim()
+            }
 
             if (authenticatedUserId && body.key) {
               const requestedUser = String(body.key).split('::')[0].toLowerCase()
@@ -1765,7 +1782,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
               const tmdbId = body.tmdb_id || body.tmdbId || requestUrl.searchParams.get('tmdb_id') || requestUrl.searchParams.get('tmdbId')
               if (config && contentId) {
                 try {
-                  await deleteUserWatchRecord(config, targetUserId, contentId, tmdbId ? [tmdbId] : [])
+                  await deleteUserWatchRecord(config, targetUserId, contentId, tmdbId ? [tmdbId] : [], reqProfile || null)
                 } catch {
                   // ignore
                 }
@@ -1778,7 +1795,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             if (Array.isArray(body.records)) {
               if (config) {
                 try {
-                  await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[])
+                  await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
                 } catch {
                   // ignore
                 }
@@ -1791,7 +1808,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             if (body.record && typeof body.record === 'object') {
               if (config) {
                 try {
-                  await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord)
+                  await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
                 } catch {
                   // ignore
                 }
@@ -1811,8 +1828,9 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
               const movie = (body.movie && typeof body.movie === 'object' ? body.movie : (body.movieData && typeof body.movieData === 'object' ? body.movieData : {})) as Record<string, unknown>
 
               const rec: WatchProgressRecord = {
-                id: buildWatchRecordKey(targetUserId, contentId, season, episode),
+                id: buildWatchRecordKey(targetUserId, contentId, season, episode, reqProfile || null),
                 user_id: targetUserId,
+                profile_name: reqProfile || undefined,
                 content_id: contentId,
                 content_type: (body.content_type || body.contentType || (movie.tmdbType === 'tv' ? 'tv' : 'movie')) as any,
                 season_number: season,
@@ -1826,7 +1844,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
 
               if (config) {
                 try {
-                  await saveUserWatchRecord(config, targetUserId, rec)
+                  await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
                 } catch {
                   // ignore
                 }

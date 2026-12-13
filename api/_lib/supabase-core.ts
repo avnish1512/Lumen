@@ -284,6 +284,56 @@ export async function fetchUserWatchProgress(
   const records: WatchProgressRecord[] = []
   const historyMap: Record<string, unknown> = {}
 
+  const normText = (v: unknown) =>
+    String(v ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+  const stripPrefix = (id: unknown) => String(id ?? '').trim().replace(/^(movie|tv)-/, '')
+  const extractMeta = (movieObj: Record<string, unknown> | undefined, contentId: string) => {
+    const m = movieObj ?? {}
+    const id = String(m.id ?? contentId).trim()
+    const strippedId = stripPrefix(id || contentId)
+    const tmdbId = m.tmdbId != null && String(m.tmdbId).trim() ? String(m.tmdbId).trim() : (/^\d+$/.test(strippedId) ? strippedId : '')
+    const imdbId = m.imdbId != null && String(m.imdbId).trim() ? String(m.imdbId).trim() : (id.startsWith('tt') ? id : '')
+    const isTv = m.tmdbType === 'tv' || m.type === 'series' || m.type === 'Series'
+    const isAdult = Boolean(
+      m.isHentaiOcean || m.isPhub || m.isPhub1 || m.isPhub2 || m.isPhub3 || m.isPhub4 ||
+      m.isJav || m.isAdultEmbed || id.startsWith('phub') || id.startsWith('jav-') ||
+      id.startsWith('hentai') || id.startsWith('adultembed-')
+    )
+    const title = normText(m.title)
+    const year = String(m.year ?? '').trim()
+    return { id, strippedId, tmdbId, imdbId, isTv, isAdult, title, year }
+  }
+  const sameContent = (
+    a: { id: string; strippedId: string; tmdbId: string; imdbId: string; isTv: boolean; isAdult: boolean; title: string; year: string },
+    b: { id: string; strippedId: string; tmdbId: string; imdbId: string; isTv: boolean; isAdult: boolean; title: string; year: string },
+  ) => {
+    if (a.isAdult !== b.isAdult) return false
+    if (a.id && b.id && a.id === b.id) return true
+    if (a.strippedId && b.strippedId && a.strippedId === b.strippedId && a.isTv === b.isTv) return true
+    if (a.tmdbId && b.tmdbId && a.tmdbId === b.tmdbId && a.isTv === b.isTv) return true
+    if (a.imdbId && b.imdbId && a.imdbId === b.imdbId) return true
+    if (a.title && b.title && a.title === b.title && a.isTv === b.isTv && (!a.year || !b.year || a.year === b.year)) return true
+    return false
+  }
+  const findMatchingContentId = (
+    candidateMovie: Record<string, unknown> | undefined,
+    candidateId: string,
+  ): string | null => {
+    if (historyMap[candidateId]) return candidateId
+    const candMeta = extractMeta(candidateMovie, candidateId)
+    for (const [existingKey, existingItem] of Object.entries(historyMap)) {
+      const existingMovie = ((existingItem as any)?.movie ?? existingItem) as Record<string, unknown> | undefined
+      if (sameContent(extractMeta(existingMovie, existingKey), candMeta)) {
+        return existingKey
+      }
+    }
+    return null
+  }
+
   for (const row of rows) {
     const data = row.data
     if (!data || typeof data !== 'object') continue
@@ -303,22 +353,32 @@ export async function fetchUserWatchProgress(
     // Case 1: Individual record
     if (typeof data.content_id === 'string' && typeof data.user_id === 'string') {
       const rec = data as unknown as WatchProgressRecord
-      records.push(rec)
       const contentId = rec.content_id
       const progressPercent =
         rec.duration_seconds > 0
           ? Math.min(100, Math.round((rec.progress_seconds / rec.duration_seconds) * 100))
           : 0
+      const updatedAtMs = new Date(rec.updated_at || row.updated_at || Date.now()).getTime()
+      const existingKey = findMatchingContentId(rec.movie, contentId)
+      const existingEntry = existingKey ? (historyMap[existingKey] as Record<string, any> | undefined) : undefined
 
-      historyMap[contentId] = {
-        movie: rec.movie ?? { id: contentId },
-        progress: progressPercent,
-        progressSeconds: rec.progress_seconds,
-        durationSeconds: rec.duration_seconds,
-        seasonNumber: rec.season_number,
-        episodeNumber: rec.episode_number,
-        completed: rec.completed,
-        updatedAt: new Date(rec.updated_at || row.updated_at || Date.now()).getTime(),
+      if (!existingEntry || updatedAtMs > (existingEntry.updatedAt ?? 0) || (updatedAtMs === (existingEntry.updatedAt ?? 0) && rec.progress_seconds > (existingEntry.progressSeconds ?? 0))) {
+        if (existingKey && existingKey !== contentId) {
+          delete historyMap[existingKey]
+          const prevRecIdx = records.findIndex((r) => r.content_id === existingKey)
+          if (prevRecIdx !== -1) records.splice(prevRecIdx, 1)
+        }
+        records.push(rec)
+        historyMap[contentId] = {
+          movie: rec.movie ?? { id: contentId },
+          progress: progressPercent,
+          progressSeconds: rec.progress_seconds,
+          durationSeconds: rec.duration_seconds,
+          seasonNumber: rec.season_number,
+          episodeNumber: rec.episode_number,
+          completed: rec.completed,
+          updatedAt: updatedAtMs,
+        }
       }
       continue
     }
@@ -340,8 +400,9 @@ export async function fetchUserWatchProgress(
           : Math.round((progress / 100) * durationSec)
 
       const rec: WatchProgressRecord = {
-        id: buildWatchRecordKey(normUser, contentId, season, episode),
+        id: buildWatchRecordKey(normUser, contentId, season, episode, normProfile || null),
         user_id: normUser,
+        ...(normProfile ? { profile_name: normProfile } : {}),
         content_id: contentId,
         content_type: movie.tmdbType === 'tv' || movie.type === 'series' ? 'tv' : 'movie',
         season_number: season,
@@ -353,8 +414,15 @@ export async function fetchUserWatchProgress(
         movie,
       }
 
-      // Only add if not already populated by a higher-fidelity itemized record
-      if (!historyMap[contentId]) {
+      // Only add if not already populated by a higher-fidelity itemized or newer matching record
+      const existingKey = findMatchingContentId(movie, contentId)
+      const existingEntry = existingKey ? (historyMap[existingKey] as Record<string, any> | undefined) : undefined
+      if (!existingEntry || updatedAtMs > (existingEntry.updatedAt ?? 0)) {
+        if (existingKey && existingKey !== contentId) {
+          delete historyMap[existingKey]
+          const prevRecIdx = records.findIndex((r) => r.content_id === existingKey)
+          if (prevRecIdx !== -1) records.splice(prevRecIdx, 1)
+        }
         records.push(rec)
         historyMap[contentId] = {
           ...obj,
@@ -577,10 +645,13 @@ export async function deleteUserWatchRecord(
         const itemMovie = (item as any)?.movie || item
         const itemId = String((itemMovie as any)?.id || key)
         const itemTmdbId = String((itemMovie as any)?.tmdbId || '')
+        const itemImdbId = String((itemMovie as any)?.imdbId || '')
         if (
+          idsToDelete.has(key) ||
           idsToDelete.has(itemId) ||
           idsToDelete.has(itemId.replace(/^(movie|tv)-/, '')) ||
-          (itemTmdbId && idsToDelete.has(itemTmdbId))
+          (itemTmdbId && idsToDelete.has(itemTmdbId)) ||
+          (itemImdbId && idsToDelete.has(itemImdbId))
         ) {
           delete existing[key]
           modified = true

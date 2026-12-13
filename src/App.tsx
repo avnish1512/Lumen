@@ -113,12 +113,13 @@ import {
   saveAccountProfiles as saveRemoteProfiles,
   verifyRemoteLordPin,
   saveRemoteLordPin,
-  saveRemoteWatchHistory,
   deleteRemoteMovieProgress,
   fetchGlobalPhubSeed,
   updateGlobalPhubSeed,
   fetchAccountWatchProgress,
   saveWatchProgressRecord,
+  readOfflineQueue,
+  flushOfflineProgressQueue,
   type WatchProgressRecord,
 } from './profiles-api'
 import {
@@ -1234,9 +1235,7 @@ function readWatchHistory(user?: UserInfo | null): WatchHistory {
     const activeUser = user !== undefined ? user : readCurrentUser()
     const targetKey = watchHistoryStorageKeyFor(activeUser)
     let saved = window.localStorage.getItem(targetKey)
-    if (!saved && activeUser?.email && activeUser.email.toLowerCase() !== 'guest@apple-tv.com') {
-      saved = window.localStorage.getItem(`${watchHistoryKey}.${activeUser.email.toLowerCase()}`)
-    } else if (!saved && !activeUser?.email) {
+    if (!saved && !activeUser?.email) {
       saved = window.localStorage.getItem(`${watchHistoryKey}.${activeUser?.name || 'default'}`) || window.localStorage.getItem(watchHistoryKey)
     }
     const history = saved ? (JSON.parse(saved) as WatchHistory) : {}
@@ -1256,9 +1255,68 @@ function readWatchHistory(user?: UserInfo | null): WatchHistory {
   }
 }
 
+function buildNormalizedHistoryEntry(entry: WatchHistory[string]): WatchHistory[string] {
+  return {
+    ...entry,
+    progress: entry.progress,
+    progressSeconds: entry.progressSeconds,
+    durationSeconds: entry.durationSeconds,
+    completed: entry.completed,
+    seasonNumber: entry.seasonNumber,
+    episodeNumber: entry.episodeNumber,
+    movie: sanitizeMovieEmbed(
+      normalizeMovie({
+        ...entry.movie,
+        progress: entry.progress,
+        progressSeconds: entry.progressSeconds,
+        durationSeconds: entry.durationSeconds,
+        completed: entry.completed,
+      }),
+    ),
+  }
+}
+
+function upsertMergedWatchEntry(
+  merged: WatchHistory,
+  key: string,
+  entry: WatchHistory[string],
+) {
+  const normalized = buildNormalizedHistoryEntry(entry)
+  const matchKey = merged[key]
+    ? key
+    : findMatchingMovieKey(merged, normalized.movie, (item) => item.movie)
+  if (!matchKey) {
+    merged[key] = normalized
+    return
+  }
+  const existing = merged[matchKey]
+  const entryTime = normalized.updatedAt ?? 0
+  const existingTime = existing.updatedAt ?? 0
+  const entrySec = normalized.progressSeconds ?? 0
+  const existingSec = existing.progressSeconds ?? 0
+  const incomingWins =
+    entryTime > existingTime ||
+    (entryTime === existingTime && entrySec >= existingSec)
+  const preferred = incomingWins ? normalized : existing
+  const combinedMovie = mergeKnownMovie(
+    incomingWins ? existing.movie : normalized.movie,
+    preferred.movie,
+  )
+  merged[matchKey] = {
+    ...preferred,
+    movie: {
+      ...combinedMovie,
+      progress: preferred.progress,
+      progressSeconds: preferred.progressSeconds,
+      durationSeconds: preferred.durationSeconds,
+      completed: preferred.completed,
+    },
+  }
+}
+
 // Merge two watch-history maps, keeping the most-recently-updated entry per
-// key, ignoring any entries tombstoned by user removal.
-function mergeWatchHistory(
+// canonical movie identity, ignoring any entries tombstoned by user removal.
+export function mergeWatchHistory(
   a: WatchHistory,
   b: WatchHistory,
   removedMap?: RemovedHistoryMap,
@@ -1269,49 +1327,67 @@ function mergeWatchHistory(
 
   for (const [key, entry] of Object.entries(a)) {
     if (entry?.movie && !isMovieRemoved(entry.movie, removed, entry.updatedAt, key)) {
-      merged[key] = {
-        ...entry,
-        progress: entry.progress,
-        progressSeconds: entry.progressSeconds,
-        durationSeconds: entry.durationSeconds,
-        completed: entry.completed,
-        seasonNumber: entry.seasonNumber,
-        episodeNumber: entry.episodeNumber,
-        movie: sanitizeMovieEmbed(normalizeMovie({
-          ...entry.movie,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        })),
-      }
+      upsertMergedWatchEntry(merged, key, entry)
     }
   }
 
   for (const [key, entry] of Object.entries(b)) {
     if (!entry?.movie) continue
     if (isMovieRemoved(entry.movie, removed, entry.updatedAt, key)) continue
-    const existing = merged[key]
-    if (!existing || (entry.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-      merged[key] = {
-        ...entry,
-        progress: entry.progress,
-        progressSeconds: entry.progressSeconds,
-        durationSeconds: entry.durationSeconds,
-        completed: entry.completed,
-        seasonNumber: entry.seasonNumber,
-        episodeNumber: entry.episodeNumber,
-        movie: sanitizeMovieEmbed(normalizeMovie({
-          ...entry.movie,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        })),
-      }
-    }
+    upsertMergedWatchEntry(merged, key, entry)
   }
   return merged
+}
+
+export function reconcileServerWatchHistory(
+  local: WatchHistory,
+  server: WatchHistory,
+  currentUser?: UserInfo | null,
+  serverAuthoritative = false,
+  nowMs = Date.now(),
+): WatchHistory {
+  if (!serverAuthoritative) {
+    return mergeWatchHistory(local, server, undefined, currentUser)
+  }
+
+  const userEmail = currentUser?.email?.trim().toLowerCase() || ''
+  const profileName = currentUser?.name?.trim().toLowerCase() || ''
+  const queuedIds = new Set<string>()
+  try {
+    for (const q of readOfflineQueue()) {
+      const qUser = (q.user_id || '').trim().toLowerCase()
+      const qProf = (q.profile_name || '').trim().toLowerCase()
+      if (userEmail && qUser && qUser !== userEmail) continue
+      if (profileName && qProf && qProf !== profileName) continue
+      const cid = String(q.content_id || '').trim()
+      if (cid) {
+        queuedIds.add(cid)
+        queuedIds.add(cid.replace(/^(movie|tv)-/, ''))
+      }
+      const qTmdb = (q.movie as any)?.tmdbId
+      if (qTmdb != null) queuedIds.add(String(qTmdb))
+    }
+  } catch { }
+
+  const filteredLocal: WatchHistory = {}
+  for (const [key, entry] of Object.entries(local)) {
+    if (!entry?.movie) continue
+    const existsOnServer =
+      Boolean(server[key]) ||
+      Boolean(findMatchingMovieKey(server, entry.movie, (item) => item.movie))
+    const isQueuedOffline =
+      queuedIds.has(key) ||
+      queuedIds.has(key.replace(/^(movie|tv)-/, '')) ||
+      (entry.movie.id ? queuedIds.has(entry.movie.id) : false) ||
+      (entry.movie.tmdbId != null ? queuedIds.has(String(entry.movie.tmdbId)) : false)
+    const isJustStartedLocally = nowMs - (entry.updatedAt ?? 0) < 15_000
+
+    if (existsOnServer || isQueuedOffline || isJustStartedLocally) {
+      filteredLocal[key] = entry
+    }
+  }
+
+  return mergeWatchHistory(filteredLocal, server, undefined, currentUser)
 }
 
 export function compactRuntime(runtime?: string | null) {
@@ -3675,29 +3751,42 @@ function App() {
       : anime[0]) ?? null
   const savedList = useMemo(() => Object.values(savedMovies), [savedMovies])
   const likedList = useMemo(() => Object.values(likedMovies), [likedMovies])
-  const continueWatching = useMemo(
-    () => {
+  const buildContinueWatchingList = useCallback(
+    (predicate: (movie: Movie) => boolean): Movie[] => {
       const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
+      const sorted = Object.entries(watchHistory)
         .filter(
           ([key, entry]) =>
             !entry.completed &&
             entry.progress < 100 &&
-            !isLordAdultMovie(entry.movie) &&
+            predicate(entry.movie) &&
             !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
         )
         .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
+
+      const deduped: Movie[] = []
+      for (const [, entry] of sorted) {
+        const candidate: Movie = {
           ...entry.movie,
-          rank: index + 1,
+          rank: deduped.length + 1,
           progress: entry.progress,
           progressSeconds: entry.progressSeconds,
           durationSeconds: entry.durationSeconds,
           completed: entry.completed,
-        }))
+        }
+        if (deduped.some((existing) => movieMatches(existing, candidate))) {
+          continue
+        }
+        deduped.push(candidate)
+        if (deduped.length >= 12) break
+      }
+      return deduped
     },
     [watchHistory, currentUser],
+  )
+  const continueWatching = useMemo(
+    () => buildContinueWatchingList((m) => !isLordAdultMovie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingLumen = useMemo(
     () => continueWatching.filter((m) => !m.isAnime),
@@ -3717,196 +3806,36 @@ function App() {
     [continueWatching],
   )
   const continueWatchingLord = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isHentaiMovie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isHentaiMovie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingPhub = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isPhubMovie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isPhubMovie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingPhub1 = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isPhub1Movie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isPhub1Movie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingPhub2 = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isPhub2Movie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isPhub2Movie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingPhub3 = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isPhub3Movie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isPhub3Movie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingPhub4 = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isPhub4Movie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isPhub4Movie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingJav = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isJavMovie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isJavMovie(m)),
+    [buildContinueWatchingList],
   )
   const continueWatchingAdultEmbed = useMemo(
-    () => {
-      const removed = readRemovedHistory(currentUser)
-      return Object.entries(watchHistory)
-        .filter(
-          ([key, entry]) =>
-            !entry.completed &&
-            entry.progress < 100 &&
-            isAdultEmbedMovie(entry.movie) &&
-            !isMovieRemoved(entry.movie, removed, entry.updatedAt, key),
-        )
-        .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
-        .slice(0, 12)
-        .map(([_, entry], index) => ({
-          ...entry.movie,
-          rank: index + 1,
-          progress: entry.progress,
-          progressSeconds: entry.progressSeconds,
-          durationSeconds: entry.durationSeconds,
-          completed: entry.completed,
-        }))
-    },
-    [watchHistory, currentUser],
+    () => buildContinueWatchingList((m) => isAdultEmbedMovie(m)),
+    [buildContinueWatchingList],
   )
   const savedLordList = useMemo(
     () =>
@@ -4688,8 +4617,8 @@ function App() {
     ? (currentProfileName ? `${userAccountEmail}::${currentProfileName}` : userAccountEmail)
     : ''
 
-  // Pull the remote history when the active account or profile changes and merge
-  // it into the local cache (authoritative timestamp conflict resolution).
+  // Pull the remote history when the active account or profile changes and reconcile
+  // with local cache (authoritative database delete & timestamp conflict resolution).
   useEffect(() => {
     if (!userAccountEmail) {
       return
@@ -4698,11 +4627,14 @@ function App() {
     const emailAtFetch = userAccountEmail
     const profileAtFetch = currentProfileName
     void (async () => {
-      const res = await fetchAccountWatchProgress(userAccountEmail, currentProfileName)
+      await flushOfflineProgressQueue()
+      const res = await fetchAccountWatchProgress(userAccountEmail, currentProfileName, true)
       if (cancelled || !res?.history || userAccountEmail !== emailAtFetch || currentProfileName !== profileAtFetch) {
         return
       }
-      setWatchHistory((local) => mergeWatchHistory(local, res.history as WatchHistory, undefined, currentUser))
+      setWatchHistory((local) =>
+        reconcileServerWatchHistory(local, res.history as WatchHistory, currentUser, res.configured === true),
+      )
     })()
     return () => {
       cancelled = true
@@ -4715,43 +4647,35 @@ function App() {
     if (!userAccountEmail) {
       return
     }
-    const syncWithServer = () => {
+    const syncWithServer = async () => {
       if (document.visibilityState === 'visible') {
-        void fetchAccountWatchProgress(userAccountEmail, currentProfileName).then((res) => {
-          if (res?.history) {
-            setWatchHistory((local) => mergeWatchHistory(local, res.history as WatchHistory, undefined, currentUser))
-          }
-        })
+        await flushOfflineProgressQueue()
+        const res = await fetchAccountWatchProgress(userAccountEmail, currentProfileName, true)
+        if (res?.history) {
+          setWatchHistory((local) =>
+            reconcileServerWatchHistory(local, res.history as WatchHistory, currentUser, res.configured === true),
+          )
+        }
       }
     }
+    const onSyncEvent = () => {
+      void syncWithServer()
+    }
 
-    document.addEventListener('visibilitychange', syncWithServer)
-    window.addEventListener('focus', syncWithServer)
-    window.addEventListener('online', syncWithServer)
+    document.addEventListener('visibilitychange', onSyncEvent)
+    window.addEventListener('focus', onSyncEvent)
+    window.addEventListener('online', onSyncEvent)
 
     // Periodic sync while app is active across devices
-    const interval = window.setInterval(syncWithServer, 20000)
+    const interval = window.setInterval(onSyncEvent, 20000)
 
     return () => {
-      document.removeEventListener('visibilitychange', syncWithServer)
-      window.removeEventListener('focus', syncWithServer)
-      window.removeEventListener('online', syncWithServer)
+      document.removeEventListener('visibilitychange', onSyncEvent)
+      window.removeEventListener('focus', onSyncEvent)
+      window.removeEventListener('online', onSyncEvent)
       window.clearInterval(interval)
     }
   }, [userAccountEmail, currentProfileName, currentUser])
-
-  // Debounced push of local history changes back to the server.
-  useEffect(() => {
-    if (!userAccountEmail || loadedProfileRef.current !== (currentUser?.name ?? null)) {
-      return
-    }
-    const handle = window.setTimeout(() => {
-      void saveRemoteWatchHistory(watchHistorySyncKey, watchHistory, currentProfileName)
-    }, 1500)
-    return () => {
-      window.clearTimeout(handle)
-    }
-  }, [watchHistory, userAccountEmail, watchHistorySyncKey, currentProfileName])
 
   // Record this real device as a signed-in session for the account, so the
   // "Manage Devices" screen reflects actual devices (not sample data). Runs
@@ -4876,6 +4800,7 @@ function App() {
       const matchingKey =
         findMatchingMovieKey(current, movie, (entry) => entry.movie) ?? movie.id
       const existing = current[matchingKey]
+      const cleaned = removeMatchingMovieRecords(current, movie, (entry) => entry.movie)
       const historyMovie = existing
         ? mergeKnownMovie(existing.movie, movie)
         : movie
@@ -4885,7 +4810,7 @@ function App() {
           : Math.max(existing?.progress ?? 0, continueProgressFor(movie))
 
       return {
-        ...current,
+        ...cleaned,
         [matchingKey]: {
           movie: historyMovie,
           updatedAt: Date.now(),
@@ -4948,12 +4873,13 @@ function App() {
         const matchingKey =
           findMatchingMovieKey(current, movie, (entry) => entry.movie) ?? movie.id
         const existing = current[matchingKey]
+        const cleaned = removeMatchingMovieRecords(current, movie, (entry) => entry.movie)
         const historyMovie = existing
           ? mergeKnownMovie(existing.movie, updatedMovie)
           : updatedMovie
 
         return {
-          ...current,
+          ...cleaned,
           [matchingKey]: {
             movie: historyMovie,
             updatedAt: now,
@@ -6196,37 +6122,50 @@ function App() {
   )
 
   const markWatchedMovie = useCallback((movie: Movie) => {
+    const updatedAt = Date.now()
     setWatchHistory((current) => {
-      let changed = false
-      const next = { ...current }
-      const updatedAt = Date.now()
-
-      Object.entries(current).forEach(([key, entry]) => {
-        if (key === movie.id || movieMatches(entry.movie, movie)) {
-          next[key] = {
-            ...entry,
-            movie: mergeKnownMovie(entry.movie, movie),
-            progress: 100,
-            updatedAt,
-          }
-          changed = true
-        }
-      })
-
-      if (changed) {
-        return next
-      }
+      const matchingKey =
+        findMatchingMovieKey(current, movie, (entry) => entry.movie) ?? movie.id
+      const existing = current[matchingKey]
+      const cleaned = removeMatchingMovieRecords(current, movie, (entry) => entry.movie)
+      const baseMovie = existing ? mergeKnownMovie(existing.movie, movie) : movie
 
       return {
-        ...current,
-        [movie.id]: {
-          movie,
+        ...cleaned,
+        [matchingKey]: {
+          ...existing,
+          movie: baseMovie,
           progress: 100,
+          completed: true,
           updatedAt,
         },
       }
     })
-  }, [])
+
+    if (currentUser?.email && currentUser.email.toLowerCase() !== 'guest@apple-tv.com') {
+      const userEmail = currentUser.email.toLowerCase()
+      const profileName = currentUser.name?.trim().toLowerCase() || 'default'
+      const contentId = String(movie.tmdbId ?? movie.id)
+      const season = movie.streamSeason != null ? Number(movie.streamSeason) : null
+      const episode = movie.streamEpisode != null ? Number(movie.streamEpisode) : null
+      const durationSec = movie.durationSeconds ?? 7200
+      const record: WatchProgressRecord = {
+        id: `${userEmail}::${profileName}::${contentId}${season != null && episode != null ? `::s${season}e${episode}` : ''}`,
+        user_id: userEmail,
+        profile_name: profileName,
+        content_id: contentId,
+        content_type: movie.tmdbType === 'tv' || movie.type === 'series' ? 'tv' : 'movie',
+        season_number: season,
+        episode_number: episode,
+        progress_seconds: durationSec,
+        duration_seconds: durationSec,
+        updated_at: new Date(updatedAt).toISOString(),
+        completed: true,
+        movie: { ...movie, progress: 100, completed: true },
+      }
+      void saveWatchProgressRecord(record, profileName)
+    }
+  }, [currentUser])
 
   const removeWatchlistMovie = useCallback(
     (movie: Movie) => {
@@ -6276,9 +6215,6 @@ function App() {
           changed = true
         }
       })
-      if (changed && watchHistorySyncKey && Object.keys(next).length > 0) {
-        void saveRemoteWatchHistory(watchHistorySyncKey, next, currentProfileName)
-      }
       return changed ? next : current
     })
   }, [currentUser, watchHistorySyncKey, currentProfileName])

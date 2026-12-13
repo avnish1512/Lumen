@@ -64,6 +64,7 @@ export {
   saveRemoteWatchHistory,
   deleteRemoteMovieProgress,
   saveRemoteMovieProgress,
+  readOfflineQueue,
   flushOfflineProgressQueue,
   clearWatchProgressCache,
   type WatchProgressRecord,

@@ -35,8 +35,35 @@ export type WatchHistoryItem = {
 export type WatchHistoryMap = Record<string, WatchHistoryItem>
 
 const OFFLINE_QUEUE_KEY = 'lumen.watch-progress.offline-queue'
-const progressMemoryCache = new Map<string, { data: { records: WatchProgressRecord[]; history: WatchHistoryMap }; timestamp: number }>()
+const progressMemoryCache = new Map<
+  string,
+  { data: { records: WatchProgressRecord[]; history: WatchHistoryMap; configured?: boolean }; timestamp: number }
+>()
 const CACHE_TTL_MS = 2500
+
+function sameWatchIdentity(keyA: string, movieA: any, keyB: string, movieB: any): boolean {
+  if (keyA === keyB) return true
+  const mA = movieA && typeof movieA === 'object' ? movieA : {}
+  const mB = movieB && typeof movieB === 'object' ? movieB : {}
+  const idA = String(mA.id || keyA).trim()
+  const idB = String(mB.id || keyB).trim()
+  if (idA && idB && idA === idB) return true
+  const strippedA = idA.replace(/^(movie|tv)-/, '')
+  const strippedB = idB.replace(/^(movie|tv)-/, '')
+  const isTvA = mA.tmdbType === 'tv' || mA.type === 'series' || mA.type === 'Series'
+  const isTvB = mB.tmdbType === 'tv' || mB.type === 'series' || mB.type === 'Series'
+  const isAdultA = Boolean(mA.isHentaiOcean || mA.isPhub || mA.isPhub1 || mA.isPhub2 || mA.isPhub3 || mA.isPhub4 || mA.isJav || mA.isAdultEmbed || idA.startsWith('phub') || idA.startsWith('jav-') || idA.startsWith('hentai') || idA.startsWith('adultembed-'))
+  const isAdultB = Boolean(mB.isHentaiOcean || mB.isPhub || mB.isPhub1 || mB.isPhub2 || mB.isPhub3 || mB.isPhub4 || mB.isJav || mB.isAdultEmbed || idB.startsWith('phub') || idB.startsWith('jav-') || idB.startsWith('hentai') || idB.startsWith('adultembed-'))
+  if (isAdultA !== isAdultB) return false
+  if (strippedA && strippedB && strippedA === strippedB && isTvA === isTvB) return true
+  if (mA.tmdbId && mB.tmdbId && String(mA.tmdbId) === String(mB.tmdbId) && isTvA === isTvB) return true
+  if (mA.imdbId && mB.imdbId && String(mA.imdbId) === String(mB.imdbId)) return true
+  const normTitle = (v: unknown) => String(v ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const tA = normTitle(mA.title)
+  const tB = normTitle(mB.title)
+  if (tA && tB && tA === tB && isTvA === isTvB && (!mA.year || !mB.year || String(mA.year) === String(mB.year))) return true
+  return false
+}
 
 export function clearWatchProgressCache(): void {
   progressMemoryCache.clear()
@@ -131,7 +158,8 @@ if (typeof window !== 'undefined') {
 export async function fetchAccountWatchProgress(
   userEmail?: string,
   profileName?: string,
-): Promise<{ records: WatchProgressRecord[]; history: WatchHistoryMap } | null> {
+  forceRefresh = false,
+): Promise<{ records: WatchProgressRecord[]; history: WatchHistoryMap; configured?: boolean } | null> {
   if (userEmail && userEmail.toLowerCase() === 'guest@apple-tv.com') {
     return { records: [], history: {} }
   }
@@ -140,9 +168,11 @@ export async function fetchAccountWatchProgress(
   const normProfile = profileName ? profileName.trim().toLowerCase() : ''
   const cacheKey = `${normUser}::${normProfile}`
 
-  const cached = progressMemoryCache.get(cacheKey)
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.data
+  if (!forceRefresh) {
+    const cached = progressMemoryCache.get(cacheKey)
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return cached.data
+    }
   }
 
   let queryParam = ''
@@ -166,6 +196,7 @@ export async function fetchAccountWatchProgress(
 
     const data = (await response.json()) as {
       ok?: boolean
+      configured?: boolean
       records?: WatchProgressRecord[]
       history?: Record<string, any>
     }
@@ -178,6 +209,37 @@ export async function fetchAccountWatchProgress(
     const rawHistory = data.history && typeof data.history === 'object' ? data.history : {}
     const normalizedHistory: WatchHistoryMap = {}
 
+    const upsertNormalizedEntry = (targetKey: string, candidate: WatchHistoryItem) => {
+      const matchedKey =
+        Object.keys(normalizedHistory).find((k) =>
+          sameWatchIdentity(k, normalizedHistory[k].movie, targetKey, candidate.movie),
+        ) ?? null
+      if (!matchedKey) {
+        normalizedHistory[targetKey] = candidate
+        return
+      }
+      const existing = normalizedHistory[matchedKey]
+      const candidateNewer =
+        candidate.updatedAt > existing.updatedAt ||
+        (candidate.updatedAt === existing.updatedAt &&
+          (candidate.progressSeconds || 0) >= (existing.progressSeconds || 0))
+      if (candidateNewer) {
+        if (matchedKey !== targetKey) {
+          delete normalizedHistory[matchedKey]
+        }
+        normalizedHistory[targetKey] = {
+          ...candidate,
+          movie: {
+            ...(existing.movie ?? {}),
+            ...(candidate.movie ?? {}),
+            progress: candidate.progress,
+            progressSeconds: candidate.progressSeconds,
+            durationSeconds: candidate.durationSeconds,
+          },
+        }
+      }
+    }
+
     // First populate from rawHistory
     for (const [key, item] of Object.entries(rawHistory)) {
       if (!item || typeof item !== 'object') continue
@@ -188,7 +250,7 @@ export async function fetchAccountWatchProgress(
       const pct = typeof obj.progress === 'number' ? obj.progress : (duration > 0 ? Math.min(100, Math.round((progressSec / duration) * 100)) : 0)
       const completed = Boolean(obj.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
 
-      normalizedHistory[key] = {
+      upsertNormalizedEntry(key, {
         movie: {
           ...movie,
           progress: pct,
@@ -204,7 +266,7 @@ export async function fetchAccountWatchProgress(
         updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
         recordId: obj.recordId,
         userId: obj.userId,
-      }
+      })
     }
 
     // Next overlay from high-fidelity records
@@ -216,31 +278,28 @@ export async function fetchAccountWatchProgress(
       const completed = Boolean(rec.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
       const updatedAtMs = new Date(rec.updated_at || Date.now()).getTime()
 
-      const existing = normalizedHistory[rec.content_id]
-      if (!existing || updatedAtMs >= existing.updatedAt) {
-        normalizedHistory[rec.content_id] = {
-          movie: {
-            ...(rec.movie ?? existing?.movie ?? { id: rec.content_id }),
-            progress: pct,
-            progressSeconds: progressSec,
-            durationSeconds: duration,
-            streamSeason: rec.season_number ?? undefined,
-            streamEpisode: rec.episode_number ?? undefined,
-          },
+      upsertNormalizedEntry(rec.content_id, {
+        movie: {
+          ...(rec.movie ?? { id: rec.content_id }),
           progress: pct,
           progressSeconds: progressSec,
           durationSeconds: duration,
-          seasonNumber: rec.season_number,
-          episodeNumber: rec.episode_number,
-          completed,
-          updatedAt: updatedAtMs,
-          recordId: rec.id,
-          userId: rec.user_id,
-        }
-      }
+          streamSeason: rec.season_number ?? undefined,
+          streamEpisode: rec.episode_number ?? undefined,
+        },
+        progress: pct,
+        progressSeconds: progressSec,
+        durationSeconds: duration,
+        seasonNumber: rec.season_number,
+        episodeNumber: rec.episode_number,
+        completed,
+        updatedAt: updatedAtMs,
+        recordId: rec.id,
+        userId: rec.user_id,
+      })
     }
 
-    const result = { records, history: normalizedHistory }
+    const result = { records, history: normalizedHistory, configured: data.configured }
     if (normUser) {
       progressMemoryCache.set(cacheKey, { data: result, timestamp: Date.now() })
     }

@@ -7,6 +7,7 @@ import {
   type WatchProgressRecord,
 } from './watch-history-api'
 import { deleteUserWatchRecord } from '../api/_lib/supabase-core'
+import { mergeWatchHistory, reconcileServerWatchHistory } from './App'
 
 describe('Continue Watching Removal & Account Isolation', () => {
   const originalFetch = globalThis.fetch
@@ -167,6 +168,36 @@ describe('Continue Watching Removal & Account Isolation', () => {
       const bobHistory = mergeWithServerHistory({}, [])
       expect(Object.keys(bobHistory)).toHaveLength(0)
       expect(bobHistory['101']).toBeUndefined()
+    })
+
+    it('deduplicates same movie stored under different ID keys and removes server-deleted entries across devices', () => {
+      const user = { name: 'Alice', email: 'alice@example.com', avatarColor: 'red' }
+      const oldTimestamp = Date.now() - 60_000
+      const duplicateLocal: any = {
+        'movie-45272': {
+          movie: { id: 'movie-45272', tmdbId: 45272, tmdbType: 'movie', title: 'Jab We Met', type: 'Movie', genres: [], year: '2007', runtime: '138 min', rating: '7.9', maturity: 'PG', progress: 0, hero: '', poster: '', still: '', synopsis: '', cast: [], director: '', awards: '', boxOffice: '', ratings: [] },
+          progress: 0,
+          progressSeconds: 0,
+          durationSeconds: 7200,
+          updatedAt: oldTimestamp,
+        },
+        '45272': {
+          movie: { id: '45272', tmdbId: 45272, tmdbType: 'movie', title: 'Jab We Met', type: 'Movie', genres: [], year: '2007', runtime: '138 min', rating: '7.9', maturity: 'PG', progress: 1, hero: '', poster: '', still: '', synopsis: '', cast: [], director: '', awards: '', boxOffice: '', ratings: [] },
+          progress: 1,
+          progressSeconds: 70,
+          durationSeconds: 7200,
+          updatedAt: oldTimestamp,
+        },
+      }
+
+      const merged = mergeWatchHistory(duplicateLocal, {}, {}, user)
+      expect(Object.keys(merged)).toHaveLength(1)
+      const remaining = Object.values(merged)[0]
+      expect(remaining.progressSeconds).toBe(70)
+
+      // When Device A deletes from database, authoritative server sync drops it on Device B
+      const reconciledAfterRemoteDelete = reconcileServerWatchHistory(merged, {}, user, true, Date.now())
+      expect(Object.keys(reconciledAfterRemoteDelete)).toHaveLength(0)
     })
   })
 })

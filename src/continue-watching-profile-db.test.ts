@@ -253,5 +253,47 @@ describe('Profile-Aware Continue Watching Database & API Integration', () => {
       await fetchAccountWatchProgress('user@example.com', 'alice')
       expect(callCount).toBe(3) // 1 fetch + 1 save + 1 refreshed fetch
     })
+
+    it('deduplicates itemized and legacy composite records for the same movie in fetchUserWatchProgress', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          {
+            key: 'user@example.com::alice::45272',
+            data: {
+              id: 'user@example.com::alice::45272',
+              user_id: 'user@example.com',
+              profile_name: 'alice',
+              content_id: '45272',
+              content_type: 'movie',
+              season_number: null,
+              episode_number: null,
+              progress_seconds: 70,
+              duration_seconds: 7200,
+              updated_at: new Date(2000).toISOString(),
+              completed: false,
+              movie: { id: 'movie-45272', tmdbId: 45272, tmdbType: 'movie', title: 'Jab We Met' },
+            },
+          },
+          {
+            key: 'user@example.com::alice::continue_watching',
+            data: {
+              'movie-45272': {
+                movie: { id: 'movie-45272', tmdbId: 45272, tmdbType: 'movie', title: 'Jab We Met' },
+                progress: 0,
+                progressSeconds: 0,
+                durationSeconds: 7200,
+                updatedAt: 1000,
+              },
+            },
+          },
+        ],
+      } as Response)
+
+      const res = await fetchUserWatchProgress(mockConfig, 'user@example.com', 'alice')
+      expect(Object.keys(res.history)).toHaveLength(1)
+      expect(res.records).toHaveLength(1)
+      expect(res.records[0].progress_seconds).toBe(70)
+    })
   })
 })
