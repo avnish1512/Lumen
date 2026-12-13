@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import {
   analyzeSmartEmbedUrl,
+  buildRivestreamDownloadUrl,
   buildSmartDownloadStreamUrl,
   closeInSiteDownload,
   fetchVidsrcDownloads,
@@ -29,7 +30,7 @@ import {
   type VidsrcDownloadResponse,
 } from './downloads'
 
-type DownloadTabMode = 'direct' | '02downloader' | 'smart'
+type DownloadTabMode = 'direct' | '02downloader' | 'rivestream' | 'smart'
 
 interface SmartHistoryEntry {
   id: string
@@ -576,6 +577,17 @@ export function DownloadEmbedModal() {
 
   const has02Downloader = Boolean(request.url && request.url.trim())
   const hasDirectLinks = Boolean(request.tmdbId || request.imdbId)
+  const rivestreamTargetId = request.tmdbId || request.imdbId
+  const rivestreamDownloadUrl = rivestreamTargetId
+    ? buildRivestreamDownloadUrl(rivestreamTargetId, {
+        isTv: request.mediaType === 'tv' || request.mediaType === 'anime',
+        season: request.season,
+        episode: request.episode,
+      })
+    : ''
+  const hasRivestreamDownload = Boolean(rivestreamDownloadUrl)
+  const activeFrameUrl =
+    mode === 'rivestream' ? rivestreamDownloadUrl : mode === '02downloader' ? (request.url || '') : ''
 
   return (
     <div
@@ -629,10 +641,28 @@ export function DownloadEmbedModal() {
                 role="tab"
                 aria-selected={mode === '02downloader'}
                 className={`download-mode-tab${mode === '02downloader' ? ' is-active' : ''}`}
-                onClick={() => setMode('02downloader')}
+                onClick={() => {
+                  setIsFrameLoading(true)
+                  setMode('02downloader')
+                }}
               >
                 <Globe size={14} />
                 <span>02Downloader</span>
+              </button>
+            )}
+            {hasRivestreamDownload && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'rivestream'}
+                className={`download-mode-tab${mode === 'rivestream' ? ' is-active' : ''}`}
+                onClick={() => {
+                  setIsFrameLoading(true)
+                  setMode('rivestream')
+                }}
+              >
+                <Globe size={14} />
+                <span>RiveStream</span>
               </button>
             )}
             <button
@@ -648,7 +678,7 @@ export function DownloadEmbedModal() {
           </div>
 
           <div className="download-embed-header-actions">
-            {mode === '02downloader' && has02Downloader && (
+            {Boolean(activeFrameUrl) && (
               <button
                 type="button"
                 className="download-embed-icon-btn"
@@ -847,7 +877,7 @@ export function DownloadEmbedModal() {
               </div>
             )}
           </div>
-        ) : mode === '02downloader' && has02Downloader ? (
+        ) : activeFrameUrl ? (
           <div className="download-embed-frame-wrap">
             {isFrameLoading && (
               <div className="download-embed-loading" aria-live="polite">
@@ -856,8 +886,8 @@ export function DownloadEmbedModal() {
               </div>
             )}
             <iframe
-              key={`${request.url}-${reloadNonce}`}
-              src={request.url}
+              key={`${activeFrameUrl}-${reloadNonce}`}
+              src={activeFrameUrl}
               title={request.title ? `Download ${request.title}` : 'Lumen Download'}
               className="download-embed-iframe"
               allow="autoplay; fullscreen; encrypted-media; clipboard-write"

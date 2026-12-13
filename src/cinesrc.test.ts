@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildBingeApiUrl, buildStreamUrl, buildVidoraUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
+import { buildBingeApiUrl, buildRivestreamUrl, buildStreamUrl, buildVidoraUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
 import type { Movie } from './omdb'
 
 describe('CineSrc server integration', () => {
@@ -319,6 +319,53 @@ describe('CineSrc server integration', () => {
     expect(buildStreamUrl(tv, 'vidora')).toBe('https://vidora.ac/tv/1396/2/5')
     expect(buildStreamUrl(animeSub, 'vidora')).toBe('https://vidora.ac/anime/16498/1/sub?fallback=true')
     expect(buildStreamUrl(animeDub, 'vidora')).toBe('https://vidora.ac/anime/16498/3/dub?fallback=true')
+  })
+
+  it('includes Rivestream in streamProviderOptions and builds movie/TV embed URLs', () => {
+    expect(isStreamProvider('rivestream')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'rivestream')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('Rivestream')
+    expect(option?.logo).toBe('RS')
+
+    const movie: Movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const tv: Movie = {
+      ...movie,
+      id: 'tv-1396',
+      tmdbId: 1396,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 2,
+      streamEpisode: 5,
+    }
+
+    expect(buildRivestreamUrl(movie)).toBe('https://www.rivestream.app/embed?type=movie&id=27205')
+    expect(buildStreamUrl(movie, 'rivestream')).toBe('https://www.rivestream.app/embed?type=movie&id=27205')
+    expect(buildStreamUrl(tv, 'rivestream')).toBe('https://www.rivestream.app/embed?type=tv&id=1396&season=2&episode=5')
   })
 
   it('builds valid NHD embed URL for a movie and TV show', () => {

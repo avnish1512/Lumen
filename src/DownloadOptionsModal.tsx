@@ -97,6 +97,12 @@ const MOVIE_SERVERS: ServerOption[] = [
     description: 'Movies, TV & Anime stream host with automatic fallback',
   },
   {
+    id: 'rivestream',
+    name: 'Rivestream',
+    badge: 'Multi-CDN',
+    description: 'Movies & TV direct player and download portal',
+  },
+  {
     id: 'cinesrc',
     name: 'CineSrc',
     badge: '1080p',

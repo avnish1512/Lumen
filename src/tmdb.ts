@@ -13,6 +13,7 @@ export type StreamProvider =
   | 'bingeapi'
   | 'vidsrcsh'
   | 'vidora'
+  | 'rivestream'
   | 'vidrift'
   | 'primesrc'
   | 'embedmaster'
@@ -43,6 +44,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'bingeapi' ||
     value === 'vidsrcsh' ||
     value === 'vidora' ||
+    value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
     value === 'vidcore' ||
@@ -176,6 +178,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'Vidora',
     logo: 'VD',
     description: 'Movies, TV & Anime · Fallback',
+  },
+  {
+    id: 'rivestream',
+    name: 'Rivestream',
+    logo: 'RS',
+    description: 'Movies & TV · Direct & Download',
   },
   {
     id: 'vidrift',
@@ -794,6 +802,35 @@ export function buildVidSrcShUrl(movie: Movie): string {
   return `https://vidsrc.sh/embed/movie/${encodeURIComponent(identifier)}?${params}`
 }
 
+export function buildRivestreamUrl(movie: Movie): string {
+  const identifier = movie.tmdbId
+    ? String(movie.tmdbId)
+    : movie.id && (movie.id.startsWith('tt') || /^\d+$/.test(movie.id))
+      ? movie.id
+      : ''
+  if (!identifier) {
+    return ''
+  }
+
+  const isTv =
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+
+  const params = new URLSearchParams({
+    type: isTv ? 'tv' : 'movie',
+    id: identifier,
+  })
+
+  if (isTv) {
+    params.set('season', String(Math.max(1, movie.streamSeason ?? 1)))
+    params.set('episode', String(Math.max(1, movie.streamEpisode ?? 1)))
+  }
+
+  return `https://www.rivestream.app/embed?${params}`
+}
+
 function buildSuperEmbedPlayerUrl(movie: Movie, preferredServer = '0') {
   const params = new URLSearchParams()
 
@@ -1382,6 +1419,10 @@ export function buildStreamUrl(
 
   if (provider === 'vidora') {
     return buildVidoraUrl(movie)
+  }
+
+  if (provider === 'rivestream') {
+    return buildRivestreamUrl(movie)
   }
 
   if (provider === 'multiembed-vip') {

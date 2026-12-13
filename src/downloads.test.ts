@@ -4,7 +4,9 @@ import {
   getTotalStorageUsed,
   estimateMediaSize,
   buildMovieDownloaderUrl,
+  buildRivestreamDownloadUrl,
   MOVIE_DOWNLOADER_BASE,
+  RIVESTREAM_DOWNLOADER_BASE,
   openInSiteDownload,
   closeInSiteDownload,
   subscribeDownloadModal,
@@ -56,6 +58,15 @@ describe('downloads engine', () => {
     )
     expect(buildMovieDownloaderUrl('tv-94605', { season: 2, episode: 5 })).toBe(
       'https://02moviedownloader.site/api/download/tv/94605/2/5',
+    )
+  })
+
+  it('builds Rivestream download URL for movies and tv episodes', () => {
+    expect(RIVESTREAM_DOWNLOADER_BASE).toBe('https://www.rivestream.app')
+    expect(buildRivestreamDownloadUrl(27205)).toBe('https://www.rivestream.app/download?type=movie&id=27205')
+    expect(buildRivestreamDownloadUrl('movie-27205')).toBe('https://www.rivestream.app/download?type=movie&id=27205')
+    expect(buildRivestreamDownloadUrl(1396, { isTv: true, season: 2, episode: 5 })).toBe(
+      'https://www.rivestream.app/download?type=tv&id=1396&season=2&episode=5',
     )
   })
 

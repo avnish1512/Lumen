@@ -694,6 +694,7 @@ export function formatBytes(bytes: number, decimals = 1): string {
 }
 
 export const MOVIE_DOWNLOADER_BASE = 'https://02moviedownloader.site'
+export const RIVESTREAM_DOWNLOADER_BASE = 'https://www.rivestream.app'
 
 /**
  * Builds direct download URL using 02moviedownloader:
@@ -718,6 +719,33 @@ export function buildMovieDownloaderUrl(
   }
 
   return `${MOVIE_DOWNLOADER_BASE}/api/download/movie/${cleanId}`
+}
+
+/**
+ * Builds RiveStream download URL:
+ * - Movies: https://www.rivestream.app/download?type=movie&id={tmdbId}
+ * - TV / Episodes: https://www.rivestream.app/download?type=tv&id={tmdbId}&season={season}&episode={episode}
+ */
+export function buildRivestreamDownloadUrl(
+  id: number | string,
+  options?: {
+    isTv?: boolean
+    season?: number
+    episode?: number
+  },
+): string {
+  const cleanId = String(id).trim().replace(/^(movie|tv)-/, '')
+  if (!cleanId) return ''
+  const isTv = Boolean(options?.isTv || options?.season !== undefined || options?.episode !== undefined)
+  const params = new URLSearchParams({
+    type: isTv ? 'tv' : 'movie',
+    id: cleanId,
+  })
+  if (isTv) {
+    params.set('season', String(Math.max(1, options?.season ?? 1)))
+    params.set('episode', String(Math.max(1, options?.episode ?? 1)))
+  }
+  return `${RIVESTREAM_DOWNLOADER_BASE}/download?${params}`
 }
 
 export interface DownloadOptions {
