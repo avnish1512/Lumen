@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   LoginScreen,
   LordScreen,
+  WatchScreen,
   formatYtCompactViews,
   formatYtRelativeTime,
 } from './App'
@@ -175,5 +176,96 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     fireEvent.click(screen.getByRole('button', { name: 'Change server name for Adult VIP' }))
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
     expect(onRenameServer).toHaveBeenCalledWith('phub4', '')
+  })
+
+  it('allows changing and resetting server names directly from WatchScreen server selector', () => {
+    const onRenameServer = vi.fn()
+    const movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie' as const,
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Mind-bending thriller',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+
+    const { rerender } = render(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+        serverNames={{}}
+        onRenameServer={onRenameServer}
+      />,
+    )
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Change server name for BingeAPI' })[0])
+    const input = screen.getByLabelText('New name for BingeAPI') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Binge 4K' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(onRenameServer).toHaveBeenCalledWith('bingeapi', 'Binge 4K')
+
+    rerender(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+        serverNames={{ bingeapi: 'Binge 4K' }}
+        onRenameServer={onRenameServer}
+      />,
+    )
+
+    expect(screen.getAllByRole('radio', { name: 'Binge 4K' }).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Change server name for Binge 4K' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(onRenameServer).toHaveBeenCalledWith('bingeapi', '')
   })
 })

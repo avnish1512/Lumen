@@ -1223,6 +1223,54 @@ button {
   filter: drop-shadow(0 0 5px rgba(255, 193, 7, 0.5));
 }
 
+.server-rename-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  height: 44px;
+  padding: 0 9px;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.45);
+  transition: all 0.18s ease;
+  outline: none;
+}
+
+.server-rename-btn:hover {
+  background: rgba(71, 168, 255, 0.14);
+  color: #47a8ff;
+}
+
+.server-option-wrapper.is-renaming {
+  border-color: #47a8ff;
+  background: #102030;
+}
+
+.watch-server-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+
+.watch-server-rename-input {
+  flex: 1 1 auto;
+  width: 0;
+  min-width: 72px;
+  padding: 4px 8px;
+}
+
+.watch-server-rename-form .admin-server-rename-action {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
 .server-disable-btn {
   display: inline-flex;
   align-items: center;
@@ -16269,13 +16317,22 @@ body:has(.add-profile-screen),
 
   .watch-server-grid .server-option-wrapper .server-star-btn,
   .watch-server-grid .server-option-wrapper .server-disable-btn,
+  .watch-server-grid .server-option-wrapper .server-rename-btn,
   .watch-screen .server-option-wrapper .server-star-btn,
   .watch-screen .server-option-wrapper .server-disable-btn,
+  .watch-screen .server-option-wrapper .server-rename-btn,
   .anime-server-row .anime-inline-servers .server-star-btn,
-  .anime-server-row .anime-inline-servers .server-disable-btn {
+  .anime-server-row .anime-inline-servers .server-disable-btn,
+  .anime-server-row .anime-inline-servers .server-rename-btn {
     flex: 0 0 auto;
     height: 100%;
-    padding: 0 6px;
+    padding: 0 5px;
+  }
+
+  .watch-server-grid .server-option-wrapper.is-renaming,
+  .watch-screen .server-option-wrapper.is-renaming,
+  .anime-server-row .anime-inline-servers .server-option-wrapper.is-renaming {
+    grid-column: span 2;
   }
 }
 
@@ -16368,13 +16425,22 @@ body:has(.add-profile-screen),
 
   .watch-server-grid .server-option-wrapper .server-star-btn,
   .watch-server-grid .server-option-wrapper .server-disable-btn,
+  .watch-server-grid .server-option-wrapper .server-rename-btn,
   .watch-screen .server-option-wrapper .server-star-btn,
   .watch-screen .server-option-wrapper .server-disable-btn,
+  .watch-screen .server-option-wrapper .server-rename-btn,
   .anime-server-row .anime-inline-servers .server-star-btn,
-  .anime-server-row .anime-inline-servers .server-disable-btn {
+  .anime-server-row .anime-inline-servers .server-disable-btn,
+  .anime-server-row .anime-inline-servers .server-rename-btn {
     flex: 0 0 auto !important;
     height: 100% !important;
-    padding: 0 8px !important;
+    padding: 0 7px !important;
+  }
+
+  .watch-server-grid .server-option-wrapper.is-renaming,
+  .watch-screen .server-option-wrapper.is-renaming,
+  .anime-server-row .anime-inline-servers .server-option-wrapper.is-renaming {
+    grid-column: 1 / -1 !important;
   }
 
   .watch-screen .watch-topbar {
