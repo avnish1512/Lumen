@@ -11675,15 +11675,36 @@ export function WatchScreen({
                     <span>{epDurationStr}</span>
                     <span className="anime-yt-dot">•</span>
                     <span>{audioText}</span>
-                    {watchTargetTmdbId && (
-                      <>
-                        <span className="anime-yt-dot">•</span>
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          className="anime-yt-download-pill"
-                          title={`Download Episode ${number}`}
-                          onClick={(e) => {
+                  </div>
+
+                  {watchTargetTmdbId && (
+                    <div className="anime-yt-action-row">
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className="anime-yt-download-pill"
+                        title={`Download Episode ${number}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          const s = movie.streamSeason ?? season ?? 1
+                          const url = buildMovieDownloaderUrl(watchTargetTmdbId, { isTv: true, season: s, episode: number })
+                          const serverUrls = buildMovieSmartServerCandidates(movie, s, number, activeProviderId)
+                          openInSiteDownload({
+                            url,
+                            embedUrl: serverUrls[0]?.url || buildStreamUrl({ ...movie, streamSeason: s, streamEpisode: number }, activeProviderId),
+                            serverUrls,
+                            tmdbId: watchTargetTmdbId,
+                            mediaType: movie.isAnime || movie.anilistId ? 'anime' : 'tv',
+                            season: s,
+                            episode: number,
+                            title: movie.title,
+                            subtitle: `Season ${s} · Episode ${number}`,
+                            poster: thumbUrl || movie.poster,
+                          })
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
                             e.stopPropagation()
                             const s = movie.streamSeason ?? season ?? 1
                             const url = buildMovieDownloaderUrl(watchTargetTmdbId, { isTv: true, season: s, episode: number })
@@ -11700,35 +11721,14 @@ export function WatchScreen({
                               subtitle: `Season ${s} · Episode ${number}`,
                               poster: thumbUrl || movie.poster,
                             })
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              const s = movie.streamSeason ?? season ?? 1
-                              const url = buildMovieDownloaderUrl(watchTargetTmdbId, { isTv: true, season: s, episode: number })
-                              const serverUrls = buildMovieSmartServerCandidates(movie, s, number, activeProviderId)
-                              openInSiteDownload({
-                                url,
-                                embedUrl: serverUrls[0]?.url || buildStreamUrl({ ...movie, streamSeason: s, streamEpisode: number }, activeProviderId),
-                                serverUrls,
-                                tmdbId: watchTargetTmdbId,
-                                mediaType: movie.isAnime || movie.anilistId ? 'anime' : 'tv',
-                                season: s,
-                                episode: number,
-                                title: movie.title,
-                                subtitle: `Season ${s} · Episode ${number}`,
-                                poster: thumbUrl || movie.poster,
-                              })
-                            }
-                          }}
-                        >
-                          <Download size={10} />
-                          <span>Download</span>
-                        </span>
-                      </>
-                    )}
-                  </div>
+                          }
+                        }}
+                      >
+                        <Download size={11} />
+                        <span>Download</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
               </button>
             )
@@ -12534,144 +12534,10 @@ export function WatchScreen({
       <DetailTopBar onBack={handleBackWithProgress} dark />
 
       <div className={`anime-watch-main-grid${!hasEpisodes ? ' no-sidebar' : ''}`}>
-        {/* LEFT COLUMN: Player -> Under-iframe Bar -> Control & Server bar -> Title/Synopsis/Metadata */}
+        {/* LEFT COLUMN: Player -> Under-iframe Bar */}
         <div className="anime-watch-left-col">
           {renderPlayerSection()}
           {renderUnderIframeBar()}
-
-          {!isPartyGuest && (
-            <div className="anime-server-row">
-              <div className="server-selector anime-inline-servers" role="radiogroup" aria-label="Streaming server">
-                {renderWatchServerOptions(false)}
-              </div>
-            </div>
-          )}
-
-          <div className="anime-actions-subdub-row">
-            <div className="anime-watch-actions">
-              {!isPartyGuest && (
-                <button
-                  className="watch-play"
-                  type="button"
-                  disabled={!streamUrl || streamLoading}
-                  onClick={openCurrentStream}
-                  title={streamUrl ? `Open ${currentProvider.name}` : 'Waiting for stream id'}
-                >
-                  <Play fill="currentColor" strokeWidth={0} />
-                  <span>Watch</span>
-                </button>
-              )}
-
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isHentai && (
-                <button
-                  type="button"
-                  className="watch-mylist-btn watch-icon-only-btn"
-                  onClick={handleWatchDownload}
-                  title={isWatchDownloaded ? 'Downloaded to Lumen' : 'Download for offline watching'}
-                  aria-label={isWatchDownloaded ? 'Downloaded' : 'Download'}
-                >
-                  {isWatchDownloading ? (
-                    <LoaderCircle className="spin" size={16} />
-                  ) : isWatchDownloaded ? (
-                    <Check size={16} />
-                  ) : (
-                    <Download size={16} />
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="watch-mylist-btn watch-icon-only-btn"
-                onClick={onSave}
-                title={isSaved ? 'Saved to My List' : 'Add to My List'}
-                aria-label={isSaved ? 'Saved to My List' : 'Add to My List'}
-              >
-                {isSaved ? <Check /> : <Plus />}
-              </button>
-
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && (
-                <button
-                  type="button"
-                  className={`watch-mylist-btn watch-like-btn watch-icon-only-btn${isLiked ? ' is-liked' : ''}`}
-                  onClick={onToggleLike}
-                  aria-pressed={isLiked}
-                  title={isLiked ? 'Liked' : 'Like'}
-                  aria-label={isLiked ? 'Liked' : 'Like'}
-                >
-                  <Heart fill={isLiked ? 'currentColor' : 'none'} />
-                </button>
-              )}
-
-              {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isPartyGuest && (
-                <button
-                  type="button"
-                  className={`watch-mylist-btn watch-sandbox-btn watch-icon-only-btn${streamSandboxEnabled ? ' is-sandbox-active' : ''}`}
-                  onClick={() => onStreamSandboxChange(!streamSandboxEnabled)}
-                  aria-pressed={streamSandboxEnabled}
-                  title={
-                    streamSandboxEnabled
-                      ? 'Sandbox Enabled (Blocks popups and redirects)'
-                      : 'Sandbox Disabled (Allows full player behavior)'
-                  }
-                  aria-label={streamSandboxEnabled ? 'Sandbox Enabled' : 'Sandbox Disabled'}
-                >
-                  <Shield fill={streamSandboxEnabled ? 'currentColor' : 'none'} />
-                </button>
-              )}
-
-              {activeParty && isPartyHost && (
-                <button
-                  type="button"
-                  className={`watch-screenshare-trigger-btn${isScreenSharing ? ' sharing' : ''}`}
-                  onClick={isScreenSharing ? onStopScreenShare : onStartScreenShare}
-                >
-                  <Tv size={16} />
-                  <span>{isScreenSharing ? 'Stop Share' : 'Screen Share'}</span>
-                </button>
-              )}
-            </div>
-
-            {(isAnimeMovie || isHentai) && (
-              <div className="watch-lang-toggle" role="group" aria-label="Audio language">
-                <button type="button" className={language === 'sub' ? 'active' : ''} onClick={() => setLanguage('sub')}>
-                  SUB
-                </button>
-                <button type="button" className={language === 'dub' ? 'active' : ''} onClick={() => setLanguage('dub')}>
-                  DUB
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="anime-details-block">
-            <div className="anime-watch-title-wrap">
-              <h1
-                className={`anime-watch-title${(movie.title.length > 50 || isJavVideo) && !isTitleExpanded ? ' is-clamped' : ' is-expanded'}`}
-                onClick={(movie.title.length > 50 || isJavVideo) ? () => setIsTitleExpanded((v) => !v) : undefined}
-                style={(movie.title.length > 50 || isJavVideo) ? { cursor: 'pointer' } : undefined}
-                title={(movie.title.length > 50 || isJavVideo) ? (isTitleExpanded ? 'Click to collapse' : 'Click to expand') : undefined}
-              >
-                {movie.title}
-              </h1>
-              {(movie.title.length > 50 || isJavVideo) && (
-                <button
-                  type="button"
-                  className="title-expand-btn"
-                  onClick={() => setIsTitleExpanded((v) => !v)}
-                  aria-expanded={isTitleExpanded}
-                >
-                  {isTitleExpanded ? 'Show Less ▲' : 'Show Full Title ▼'}
-                </button>
-              )}
-            </div>
-            <p className="anime-watch-genre">{movie.genres[0] ?? movie.label ?? 'Video'}</p>
-            <p className="watch-synopsis">
-              {movie.year && <strong>{movie.year}: </strong>}
-              {movie.synopsis}
-            </p>
-            <Metadata movie={movie} />
-          </div>
         </div>
 
         {/* RIGHT COLUMN: Sidebar */}
@@ -12682,8 +12548,142 @@ export function WatchScreen({
         )}
       </div>
 
-      {/* FULL-WIDTH LOWER SECTION: Similars rail or More Videos and Comments */}
+      {/* FULL-WIDTH LOWER SECTION: Server List -> Actions -> Title/Details -> More Videos & Comments */}
       <div className="watch-full-width-section">
+        {!isPartyGuest && (
+          <div className="anime-server-row anime-server-row-full">
+            <div className="server-selector anime-inline-servers" role="radiogroup" aria-label="Streaming server">
+              {renderWatchServerOptions(false)}
+            </div>
+          </div>
+        )}
+
+        <div className="anime-actions-subdub-row">
+          <div className="anime-watch-actions">
+            {!isPartyGuest && (
+              <button
+                className="watch-play"
+                type="button"
+                disabled={!streamUrl || streamLoading}
+                onClick={openCurrentStream}
+                title={streamUrl ? `Open ${currentProvider.name}` : 'Waiting for stream id'}
+              >
+                <Play fill="currentColor" strokeWidth={0} />
+                <span>Watch</span>
+              </button>
+            )}
+
+            {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isHentai && (
+              <button
+                type="button"
+                className="watch-mylist-btn watch-icon-only-btn"
+                onClick={handleWatchDownload}
+                title={isWatchDownloaded ? 'Downloaded to Lumen' : 'Download for offline watching'}
+                aria-label={isWatchDownloaded ? 'Downloaded' : 'Download'}
+              >
+                {isWatchDownloading ? (
+                  <LoaderCircle className="spin" size={16} />
+                ) : isWatchDownloaded ? (
+                  <Check size={16} />
+                ) : (
+                  <Download size={16} />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="watch-mylist-btn watch-icon-only-btn"
+              onClick={onSave}
+              title={isSaved ? 'Saved to My List' : 'Add to My List'}
+              aria-label={isSaved ? 'Saved to My List' : 'Add to My List'}
+            >
+              {isSaved ? <Check /> : <Plus />}
+            </button>
+
+            {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && (
+              <button
+                type="button"
+                className={`watch-mylist-btn watch-like-btn watch-icon-only-btn${isLiked ? ' is-liked' : ''}`}
+                onClick={onToggleLike}
+                aria-pressed={isLiked}
+                title={isLiked ? 'Liked' : 'Like'}
+                aria-label={isLiked ? 'Liked' : 'Like'}
+              >
+                <Heart fill={isLiked ? 'currentColor' : 'none'} />
+              </button>
+            )}
+
+            {!isPhubVideo && !isJavVideo && !isAdultEmbedVideo && !isPhub4Video && !isPartyGuest && (
+              <button
+                type="button"
+                className={`watch-mylist-btn watch-sandbox-btn watch-icon-only-btn${streamSandboxEnabled ? ' is-sandbox-active' : ''}`}
+                onClick={() => onStreamSandboxChange(!streamSandboxEnabled)}
+                aria-pressed={streamSandboxEnabled}
+                title={
+                  streamSandboxEnabled
+                    ? 'Sandbox Enabled (Blocks popups and redirects)'
+                    : 'Sandbox Disabled (Allows full player behavior)'
+                }
+                aria-label={streamSandboxEnabled ? 'Sandbox Enabled' : 'Sandbox Disabled'}
+              >
+                <Shield fill={streamSandboxEnabled ? 'currentColor' : 'none'} />
+              </button>
+            )}
+
+            {activeParty && isPartyHost && (
+              <button
+                type="button"
+                className={`watch-screenshare-trigger-btn${isScreenSharing ? ' sharing' : ''}`}
+                onClick={isScreenSharing ? onStopScreenShare : onStartScreenShare}
+              >
+                <Tv size={16} />
+                <span>{isScreenSharing ? 'Stop Share' : 'Screen Share'}</span>
+              </button>
+            )}
+          </div>
+
+          {(isAnimeMovie || isHentai) && (
+            <div className="watch-lang-toggle" role="group" aria-label="Audio language">
+              <button type="button" className={language === 'sub' ? 'active' : ''} onClick={() => setLanguage('sub')}>
+                SUB
+              </button>
+              <button type="button" className={language === 'dub' ? 'active' : ''} onClick={() => setLanguage('dub')}>
+                DUB
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="anime-details-block">
+          <div className="anime-watch-title-wrap">
+            <h1
+              className={`anime-watch-title${(movie.title.length > 50 || isJavVideo) && !isTitleExpanded ? ' is-clamped' : ' is-expanded'}`}
+              onClick={(movie.title.length > 50 || isJavVideo) ? () => setIsTitleExpanded((v) => !v) : undefined}
+              style={(movie.title.length > 50 || isJavVideo) ? { cursor: 'pointer' } : undefined}
+              title={(movie.title.length > 50 || isJavVideo) ? (isTitleExpanded ? 'Click to collapse' : 'Click to expand') : undefined}
+            >
+              {movie.title}
+            </h1>
+            {(movie.title.length > 50 || isJavVideo) && (
+              <button
+                type="button"
+                className="title-expand-btn"
+                onClick={() => setIsTitleExpanded((v) => !v)}
+                aria-expanded={isTitleExpanded}
+              >
+                {isTitleExpanded ? 'Show Less ▲' : 'Show Full Title ▼'}
+              </button>
+            )}
+          </div>
+          <p className="anime-watch-genre">{movie.genres[0] ?? movie.label ?? 'Video'}</p>
+          <p className="watch-synopsis">
+            {movie.year && <strong>{movie.year}: </strong>}
+            {movie.synopsis}
+          </p>
+          <Metadata movie={movie} />
+        </div>
+
         {renderSimilarsOrMoreVideos()}
 
         {renderCommentsSection()}

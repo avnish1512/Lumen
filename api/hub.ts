@@ -113,6 +113,8 @@ type ApiRequest = {
   query: Record<string, QueryValue>
   body?: unknown
   headers?: Record<string, string | string[] | undefined>
+  socket?: { remoteAddress?: string }
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown
 }
 
 // Constant-time string comparison to avoid leaking the secret via timing.
@@ -178,6 +180,8 @@ type ApiResponse = {
   status: (code: number) => ApiResponse
   json: (body: unknown) => void
   end: (body?: unknown) => void
+  write?: (chunk: unknown) => boolean
+  headersSent?: boolean
 }
 
 function qv(value: QueryValue) {
@@ -291,7 +295,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return
       }
       if (action === 'detail') {
-        const id = qv(req.query.id)
+        const id = qv(req.query.id) || ''
         if (!id) {
           res.status(400).json({ error: 'Provide id.' })
           return
@@ -300,7 +304,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return
       }
       if (action === 'chapter') {
-        const id = qv(req.query.id)
+        const id = qv(req.query.id) || ''
         const ch = qv(req.query.ch)
         if (!id || !ch) {
           res.status(400).json({ error: 'Provide id and ch.' })
@@ -338,7 +342,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
       if (action === 'streams') {
         const source = qv(req.query.source)
-        const id = qv(req.query.id)
+        const id = qv(req.query.id) || ''
         if (!source || !id) {
           res.status(400).json({ error: 'Provide source and id.' })
           return
@@ -361,6 +365,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const limit = qv(req.query.limit) ?? '24'
     const categories = qv(req.query.categories)
     const search = qv(req.query.search)
+    const pornstars = qv(req.query.pornstars)
     const apiKey = env.PHUB_API_KEY
     if (!apiKey) {
       res.status(503).json({ success: false, error: 'PHUB_API_KEY is not configured on the server.' })
@@ -404,7 +409,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const order = qv(req.query.order) ?? 'top-weekly'
     const gay = qv(req.query.gay) ?? '0'
     const lq = qv(req.query.lq) ?? '1'
-    const id = qv(req.query.id)
+    const id = qv(req.query.id) || ''
 
     let targetUrl = ''
     if (action === 'id' && id) {
@@ -571,7 +576,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   // ---- vidsrc-dl (dl.vidsrc.party direct download links & subtitles proxy) ----
   if (kind === 'vidsrc-dl') {
-    const id = qv(req.query.id)
+    const id = qv(req.query.id) || ''
     const mediaTypeRaw = qv(req.query.mediaType)
     const mediaType =
       mediaTypeRaw === 'tv' || mediaTypeRaw === 'anime' ? mediaTypeRaw : 'movie'
@@ -644,13 +649,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         }
         res.status(200)
         const reader = stream.response.body.getReader()
-        req.on('close', () => {
+        req.on?.('close', () => {
           void reader.cancel().catch(() => {})
         })
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
-          if (value) res.write(Buffer.from(value))
+          if (value) res.write?.(Buffer.from(value))
         }
         res.end()
       } catch (error) {
@@ -855,7 +860,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (kind === 'watch-history') {
     res.setHeader('Cache-Control', 'no-store')
     try {
-      const authHeader = req.headers.authorization || (req.headers as any)?.['Authorization']
+      const authHeader = req.headers?.authorization || (req.headers as any)?.['Authorization']
       const bearerToken = extractBearerToken(authHeader)
       const session = verifySessionToken(bearerToken, config, env)
       const authenticatedUserId = session?.userId ?? null
@@ -924,7 +929,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         qv(req.query.profile_name) ??
         (body.profile ? String(body.profile) : '') ??
         (body.profile_name ? String(body.profile_name) : '') ??
-        (body.record?.profile_name ? String(body.record.profile_name) : '') ??
+        (typeof body.record === 'object' && body.record !== null && 'profile_name' in body.record && (body.record as Record<string, unknown>).profile_name
+          ? String((body.record as Record<string, unknown>).profile_name)
+          : '') ??
         ''
       ).trim()
       if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
@@ -950,7 +957,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const tmdbId = body.tmdb_id || body.tmdbId || qv(req.query.tmdb_id) || qv(req.query.tmdbId)
         if (config && contentId) {
           try {
-            await deleteUserWatchRecord(config, targetUserId, contentId, tmdbId ? [tmdbId] : [], reqProfile || null)
+            await deleteUserWatchRecord(
+              config,
+              targetUserId,
+              contentId,
+              typeof tmdbId === 'string' || typeof tmdbId === 'number' ? [tmdbId] : [],
+              reqProfile || null,
+            )
           } catch {}
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
