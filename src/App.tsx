@@ -769,8 +769,8 @@ const searchCategories = [
 function isStreamProvider(value: string | null): value is StreamProvider {
   return (
     value === 'bingeapi' ||
+    value === 'vidsrcsh' ||
     value === 'vidrift' ||
-    value === 'rivestream' ||
     value === 'cinesrc' ||
     value === 'vidcore' ||
     value === 'autoembed' ||
@@ -9957,7 +9957,7 @@ function WatchScreen({
   const isAdmin = isMainAccount(currentUser?.email || currentUserEmail)
   const animeProviderIds: StreamProvider[] = ['nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
   const mainstreamProviders: StreamProvider[] = [
-    'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+    'bingeapi', 'vidsrcsh', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
     'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
   ]
   const disabledList = disabledServers || []
@@ -9994,7 +9994,7 @@ function WatchScreen({
                       : (starProvider && animeProviderIds.includes(starProvider))
                         ? starProvider
                         : enabledAnimeFallback
-                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'rivestream' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
                     ? chosenProvider
                     : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
@@ -10713,9 +10713,9 @@ function WatchScreen({
         const bingeTime = data.source === 'bingeapi_player' && (data.event === 'time' || data.event === 'seek')
           ? data.info
           : undefined
-        const time = Number(bingeTime ?? data.currentTime ?? data.time ?? data.progress ?? data.data?.currentTime ?? data.data?.time)
-        const dur = Number(data.duration ?? data.total ?? data.data?.duration)
-        const eventType = String(data.event ?? data.type ?? data.action ?? '').toLowerCase()
+        const time = Number(bingeTime ?? data.currentTime ?? data.time ?? data.progress ?? data.data?.player_progress ?? data.data?.currentTime ?? data.data?.time)
+        const dur = Number(data.duration ?? data.total ?? data.data?.player_duration ?? data.data?.duration)
+        const eventType = String(data.data?.player_status ?? data.event ?? data.type ?? data.action ?? '').toLowerCase()
 
         if (!isNaN(time) && time >= 0) {
           currentTimeRef.current = Math.floor(time)

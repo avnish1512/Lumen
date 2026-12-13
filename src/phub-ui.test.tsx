@@ -141,7 +141,7 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     fireEvent.click(screen.getByRole('button', { name: 'Security' }))
     fireEvent.click(screen.getByRole('button', { name: /Manage Streaming Servers/i }))
 
-    expect(screen.getByText('Rivestream')).toBeInTheDocument()
+    expect(screen.getByText('VidSrc.sh')).toBeInTheDocument()
     expect(screen.getByText('Porn')).toBeInTheDocument()
     expect(screen.getByText('Indian')).toBeInTheDocument()
     expect(screen.getByText('Adult')).toBeInTheDocument()

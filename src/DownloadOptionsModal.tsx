@@ -85,10 +85,10 @@ const MOVIE_SERVERS: ServerOption[] = [
     description: '4K multi-server player with TMDB, IMDb & 42 subtitle languages',
   },
   {
-    id: 'rivestream',
-    name: 'Rivestream',
-    badge: 'Multi-CDN',
-    description: 'Fast distributed multi-CDN embed player',
+    id: 'vidsrcsh',
+    name: 'VidSrc.sh',
+    badge: 'Auto-Subs',
+    description: 'Movies & TV with automatic subtitles and resume support',
   },
   {
     id: 'cinesrc',

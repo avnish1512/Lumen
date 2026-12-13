@@ -11,6 +11,7 @@ export type TmdbMatch = {
 
 export type StreamProvider =
   | 'bingeapi'
+  | 'vidsrcsh'
   | 'vidrift'
   | 'primesrc'
   | 'embedmaster'
@@ -22,7 +23,6 @@ export type StreamProvider =
   | 'embedwave'
   | 'nhdapi'
   | 'yenime'
-  | 'rivestream'
   | 'vidsync'
   | 'multiembed-vip'
   | 'clickhost'
@@ -40,8 +40,8 @@ export type StreamProvider =
 export function isStreamProvider(value: string | null | undefined): value is StreamProvider {
   return (
     value === 'bingeapi' ||
+    value === 'vidsrcsh' ||
     value === 'vidrift' ||
-    value === 'rivestream' ||
     value === 'cinesrc' ||
     value === 'vidcore' ||
     value === 'autoembed' ||
@@ -164,15 +164,15 @@ export const streamProviderOptions: StreamProviderOption[] = [
     description: 'Movies & TV · 4K Multi-Server',
   },
   {
+    id: 'vidsrcsh',
+    name: 'VidSrc.sh',
+    logo: 'VSH',
+    description: 'Movies & TV · Auto Subtitles',
+  },
+  {
     id: 'vidrift',
     name: 'VidRift',
     logo: 'VR',
-    description: 'Movies & TV · Direct',
-  },
-  {
-    id: 'rivestream',
-    name: 'Rivestream',
-    logo: 'RS',
     description: 'Movies & TV · Direct',
   },
   {
@@ -759,23 +759,31 @@ export function buildEmbedWaveUrl(movie: Movie): string {
   return `https://embedwave.cc/embed/movie/${tmdbId}`
 }
 
-function buildRivestreamUrl(movie: Movie) {
-  const identifier = movie.tmdbId ? String(movie.tmdbId) : (movie.id.startsWith('tt') ? movie.id : '')
+export function buildVidSrcShUrl(movie: Movie): string {
+  const identifier = movie.tmdbId
+    ? String(movie.tmdbId)
+    : movie.id && (movie.id.startsWith('tt') || /^\d+$/.test(movie.id))
+      ? movie.id
+      : ''
   if (!identifier) {
     return ''
   }
 
-  const params = new URLSearchParams({
-    type: movie.tmdbType === 'tv' ? 'tv' : 'movie',
-    id: identifier,
-  })
+  const params = new URLSearchParams({ autoplay: '1' })
 
-  if (movie.tmdbType === 'tv') {
-    params.set('season', String(movie.streamSeason ?? 1))
-    params.set('episode', String(movie.streamEpisode ?? 1))
+  if (
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+  ) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    const episode = Math.max(1, movie.streamEpisode ?? 1)
+    params.set('autonext', '1')
+    return `https://vidsrc.sh/embed/tv/${encodeURIComponent(identifier)}/${season}/${episode}?${params}`
   }
 
-  return `https://www.rivestream.app/embed?${params}`
+  return `https://vidsrc.sh/embed/movie/${encodeURIComponent(identifier)}?${params}`
 }
 
 function buildSuperEmbedPlayerUrl(movie: Movie, preferredServer = '0') {
@@ -1326,8 +1334,8 @@ export function buildStreamUrl(
     return buildYenimeUrl(movie)
   }
 
-  if (provider === 'rivestream') {
-    return buildRivestreamUrl(movie)
+  if (provider === 'vidsrcsh') {
+    return buildVidSrcShUrl(movie)
   }
 
   if (provider === 'multiembed-vip') {
@@ -1338,5 +1346,5 @@ export function buildStreamUrl(
     return buildVidsyncUrl(movie)
   }
 
-  return buildBingeApiUrl(movie) || buildRivestreamUrl(movie)
+  return buildBingeApiUrl(movie) || buildVidSrcShUrl(movie)
 }

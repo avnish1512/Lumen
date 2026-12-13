@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildBingeApiUrl, buildStreamUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
+import { buildBingeApiUrl, buildStreamUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
 import type { Movie } from './omdb'
 
 describe('CineSrc server integration', () => {
@@ -199,6 +199,62 @@ describe('CineSrc server integration', () => {
     expect(buildStreamUrl(specialTvShow, 'bingeapi')).toBe(
       'https://bingeapi.st/embed/tv/tt0903747/1/1?autoplay=1&color=47A8FF&theme=dark&episodes=0&next=0&right_click=0',
     )
+  })
+
+  it('includes VidSrc.sh in streamProviderOptions and builds movie/TV URLs', () => {
+    expect(isStreamProvider('vidsrcsh')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'vidsrcsh')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('VidSrc.sh')
+    expect(option?.logo).toBe('VSH')
+
+    const tmdbMovie: Movie = {
+      id: 'movie-68721',
+      tmdbId: 68721,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Iron Man 3',
+      logoTitle: 'Iron Man 3',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Action'],
+      year: '2013',
+      runtime: '130 min',
+      rating: '7.1',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'Shane Black',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const imdbMovie: Movie = { ...tmdbMovie, id: 'tt1300854', tmdbId: undefined }
+    const tmdbTv: Movie = {
+      ...tmdbMovie,
+      id: 'tv-1399',
+      tmdbId: 1399,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 1,
+      streamEpisode: 1,
+    }
+    const imdbTv: Movie = {
+      ...tmdbTv,
+      id: 'tt0944947',
+      tmdbId: undefined,
+      streamSeason: 0,
+      streamEpisode: 0,
+    }
+
+    expect(buildVidSrcShUrl(tmdbMovie)).toBe('https://vidsrc.sh/embed/movie/68721?autoplay=1')
+    expect(buildStreamUrl(imdbMovie, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/movie/tt1300854?autoplay=1')
+    expect(buildStreamUrl(tmdbTv, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/tv/1399/1/1?autoplay=1&autonext=1')
+    expect(buildStreamUrl(imdbTv, 'vidsrcsh')).toBe('https://vidsrc.sh/embed/tv/tt0944947/1/1?autoplay=1&autonext=1')
   })
 
   it('builds valid NHD embed URL for a movie and TV show', () => {

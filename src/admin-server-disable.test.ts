@@ -61,7 +61,7 @@ describe('Admin Server Disabling feature', () => {
 
     expect(userVisibleServers.some((p) => p.id === 'autoembed')).toBe(false)
     expect(userVisibleServers.some((p) => p.id === 'vidcore')).toBe(false)
-    expect(userVisibleServers.some((p) => p.id === 'rivestream')).toBe(true)
+    expect(userVisibleServers.some((p) => p.id === 'vidsrcsh')).toBe(true)
     expect(userVisibleServers.some((p) => p.id === 'embedwave')).toBe(true)
   })
 
@@ -79,12 +79,12 @@ describe('Admin Server Disabling feature', () => {
 
     expect(adminVisibleServers.some((p) => p.id === 'autoembed')).toBe(true)
     expect(adminVisibleServers.some((p) => p.id === 'vidcore')).toBe(true)
-    expect(adminVisibleServers.some((p) => p.id === 'rivestream')).toBe(true)
+    expect(adminVisibleServers.some((p) => p.id === 'vidsrcsh')).toBe(true)
   })
 
   it('automatically falls back to an enabled mainstream server if chosen provider is disabled', () => {
     const mainstreamProviders: StreamProvider[] = [
-      'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+      'bingeapi', 'vidsrcsh', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
       'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
     ]
     const disabledList = ['autoembed']
@@ -103,7 +103,7 @@ describe('Admin Server Disabling feature', () => {
 
   it('preserves admin selection even if the server is currently disabled', () => {
     const mainstreamProviders: StreamProvider[] = [
-      'bingeapi', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+      'bingeapi', 'vidsrcsh', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
       'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
     ]
     const disabledList = ['autoembed']
@@ -126,13 +126,13 @@ describe('Admin Server Disabling feature', () => {
 
     expect(readServerNames()).toEqual({})
     saveServerNames({
-      rivestream: '  Rive HD  ',
+      vidsrcsh: '  VidSrc Fast  ',
       phub4: 'Adult 4K',
       empty: '   ',
     })
     const loaded = readServerNames()
-    expect(loaded).toEqual({ rivestream: 'Rive HD', phub4: 'Adult 4K' })
-    expect(getServerDisplayName({ id: 'rivestream', name: 'Rivestream' }, loaded)).toBe('Rive HD')
+    expect(loaded).toEqual({ vidsrcsh: 'VidSrc Fast', phub4: 'Adult 4K' })
+    expect(getServerDisplayName({ id: 'vidsrcsh', name: 'VidSrc.sh' }, loaded)).toBe('VidSrc Fast')
     expect(getServerDisplayName({ id: 'cinesrc', name: 'CineSrc' }, loaded)).toBe('CineSrc')
     expect(sanitizeServerNames({ vidrift: '  Fast Server  ', bad: 123 })).toEqual({
       vidrift: 'Fast Server',

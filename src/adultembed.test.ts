@@ -76,8 +76,8 @@ describe('AdultEmbed Lord tab integration', () => {
     expect(isAdultEmbedMovie(mainstreamMovie)).toBe(false)
     expect(isLordAdultMovie(mainstreamMovie)).toBe(false)
 
-    const url = buildStreamUrl(mainstreamMovie, 'rivestream')
-    expect(url).toContain('rivestream.app')
+    const url = buildStreamUrl(mainstreamMovie, 'vidsrcsh')
+    expect(url).toContain('vidsrc.sh')
     expect(url).not.toContain('adultembed.com')
     expect(url).not.toContain('pornalizer.app')
 

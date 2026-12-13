@@ -130,14 +130,14 @@ describe('Lord Section Separation from Apple and Netflix UI', () => {
 
     // Mainstream servers for Apple UI must be present
     expect(filteredOptions.some((p) => p.id === 'bingeapi')).toBe(true)
-    expect(filteredOptions.some((p) => p.id === 'rivestream')).toBe(true)
+    expect(filteredOptions.some((p) => p.id === 'vidsrcsh')).toBe(true)
     expect(filteredOptions.some((p) => p.id === 'vidrift')).toBe(true)
     expect(filteredOptions.some((p) => p.id === 'nhdapi')).toBe(true)
   })
 
   it('buildStreamUrl generates mainstream stream url rather than Upload18 for Bad Sister', () => {
-    const url = buildStreamUrl(badSisterMovie, 'rivestream')
-    expect(url).toContain('rivestream.app')
+    const url = buildStreamUrl(badSisterMovie, 'vidsrcsh')
+    expect(url).toContain('vidsrc.sh')
     expect(url).not.toContain('upload18.net')
     expect(url).not.toContain('xvidapi')
 

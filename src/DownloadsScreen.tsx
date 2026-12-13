@@ -78,7 +78,9 @@ function getStreamEmbedUrlForItem(item: DownloadItem): string {
   const movie = downloadItemToMovie(item)
   const provider = item.server && isStreamProvider(item.server) ? (item.server as StreamProvider) : defaultStreamProvider
   const url = buildStreamUrl(movie, provider)
-  return url || `https://www.rivestream.app/embed?type=${movie.tmdbType === 'tv' ? 'tv' : 'movie'}&id=${encodeURIComponent(String(movie.tmdbId || item.id))}`
+  return url || (movie.tmdbType === 'tv'
+    ? `https://vidsrc.sh/embed/tv/${encodeURIComponent(String(movie.tmdbId || item.id))}/${movie.streamSeason ?? 1}/${movie.streamEpisode ?? 1}?autoplay=1&autonext=1`
+    : `https://vidsrc.sh/embed/movie/${encodeURIComponent(String(movie.tmdbId || item.id))}?autoplay=1`)
 }
 
 export function DownloadsScreen({
