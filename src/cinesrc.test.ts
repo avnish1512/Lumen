@@ -4,6 +4,7 @@ import {
   buildBingeApiUrl,
   buildRivestreamUrl,
   buildStreamUrl,
+  buildVidBoltUrl,
   buildVidoraUrl,
   buildVidSrcShUrl,
   defaultStreamProvider,
@@ -329,6 +330,65 @@ describe('CineSrc server integration', () => {
     expect(buildStreamUrl(tv, 'vidora')).toBe('https://vidora.ac/tv/1396/2/5')
     expect(buildStreamUrl(animeSub, 'vidora')).toBe('https://vidora.ac/anime/16498/1/sub?fallback=true')
     expect(buildStreamUrl(animeDub, 'vidora')).toBe('https://vidora.ac/anime/16498/3/dub?fallback=true')
+  })
+
+  it('includes VidBolt in streamProviderOptions and builds movie, TV, and anime AniList URLs', () => {
+    expect(isStreamProvider('vidbolt')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'vidbolt')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('VidBolt')
+    expect(option?.logo).toBe('VBL')
+
+    const movie: Movie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const tv: Movie = {
+      ...movie,
+      id: 'tv-1396',
+      tmdbId: 1396,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 2,
+      streamEpisode: 5,
+    }
+    const anime: Movie = {
+      ...movie,
+      id: 'anilist-16498',
+      tmdbId: undefined,
+      anilistId: 16498,
+      isAnime: true,
+      streamEpisode: 3,
+    }
+
+    expect(buildVidBoltUrl(movie)).toBe('https://vidbolt.pro/movie/27205')
+    expect(buildStreamUrl(movie, 'vidbolt')).toBe('https://vidbolt.pro/movie/27205')
+    expect(buildStreamUrl(tv, 'vidbolt')).toBe('https://vidbolt.pro/tv/1396/2/5')
+    expect(buildStreamUrl(anime, 'vidbolt')).toBe('https://vidbolt.pro/anime/16498/3')
+    expect(
+      buildVidBoltUrl({ ...anime, id: 'al-21', anilistId: undefined, streamEpisode: 0 }),
+    ).toBe('https://vidbolt.pro/anime/21/1')
   })
 
   it('includes Rivestream in streamProviderOptions and builds movie/TV embed URLs', () => {

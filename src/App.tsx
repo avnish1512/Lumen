@@ -83,7 +83,6 @@ import {
 } from './omdb'
 import { fetchMovieGluTrailers, type TrailerClip } from './movieglu'
 import {
-  build2EmbedAnimeUrl,
   buildStreamUrl,
   defaultStreamProvider,
   fetchTmdbHomeRails,
@@ -373,9 +372,9 @@ const ADULT_ONLY_PROVIDER_IDS = new Set([
 
 const ANIME_ONLY_PROVIDER_IDS = new Set([
   'vidora',
+  'vidbolt',
   'nhdapi',
   'yenime',
-  '2embed',
   'clickhost',
   'megaplay',
   'megabuzz',
@@ -402,7 +401,7 @@ function buildMovieSmartServerCandidates(
     if (isAnimeMovie) {
       return movie.tmdbId ? true : isAnimeProv
     }
-    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora'
+    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt'
   })
 
   const ordered = preferredProviderId
@@ -420,17 +419,6 @@ function buildMovieSmartServerCandidates(
     if (seenUrls.has(built)) continue
     seenUrls.add(built)
     results.push({ id: provider.id, name: getServerDisplayName(provider, readServerNames()), url: built })
-    if (provider.id === '2embed' && targetMovie.malId) {
-      const malUrl = build2EmbedAnimeUrl(targetMovie, { preferMal: true })
-      if (malUrl && !seenUrls.has(malUrl)) {
-        seenUrls.add(malUrl)
-        results.push({
-          id: `${provider.id}-mal`,
-          name: `${getServerDisplayName(provider, readServerNames())} (MAL)`,
-          url: malUrl,
-        })
-      }
-    }
   }
   return results
 }
@@ -867,6 +855,7 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'bingeapi' ||
     value === 'vidsrcsh' ||
     value === 'vidora' ||
+    value === 'vidbolt' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -879,7 +868,6 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'embedmaster' ||
     value === 'nhdapi' ||
     value === 'yenime' ||
-    value === '2embed' ||
     value === 'vidsync' ||
     value === 'multiembed-vip' ||
     value === 'clickhost' ||
@@ -10078,9 +10066,9 @@ export function WatchScreen({
   }, [movie.id])
 
   const isAdmin = isMainAccount(currentUser?.email || currentUserEmail)
-  const animeProviderIds: StreamProvider[] = ['vidora', 'nhdapi', 'yenime', '2embed', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
+  const animeProviderIds: StreamProvider[] = ['vidora', 'vidbolt', 'nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
   const mainstreamProviders: StreamProvider[] = [
-    'bingeapi', 'vidsrcsh', 'vidora', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+    'bingeapi', 'vidsrcsh', 'vidora', 'vidbolt', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
     'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
   ]
   const disabledList = disabledServers || []
@@ -10124,7 +10112,7 @@ export function WatchScreen({
                       : (starProvider && animeProviderIds.includes(starProvider))
                         ? starProvider
                         : enabledAnimeFallback
-                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'vidbolt' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
                     ? chosenProvider
                     : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
@@ -10718,7 +10706,6 @@ export function WatchScreen({
   const [episode, setEpisode] = useState(movie.streamEpisode ?? 1)
   const [season, setSeason] = useState(movie.streamSeason ?? 1)
   const [language, setLanguage] = useState<'sub' | 'dub'>(movie.streamLanguage ?? 'sub')
-  const [twoEmbedIdType, setTwoEmbedIdType] = useState<'anilist' | 'mal'>('anilist')
   const [epSearchQuery, setEpSearchQuery] = useState('')
   const streamIframeRef = useRef<HTMLIFrameElement | null>(null)
 
@@ -10726,7 +10713,6 @@ export function WatchScreen({
     setEpisode(movie.streamEpisode ?? 1)
     setSeason(movie.streamSeason ?? 1)
     setLanguage(movie.streamLanguage ?? 'sub')
-    setTwoEmbedIdType('anilist')
   }, [movie.id, movie.anilistId, movie.streamEpisode, movie.streamSeason, movie.streamLanguage])
 
 
@@ -10900,11 +10886,8 @@ export function WatchScreen({
   }, [episode, season])
 
   const rawStreamUrl = useMemo(
-    () =>
-      activeProviderId === '2embed'
-        ? build2EmbedAnimeUrl(streamMovie, { preferMal: twoEmbedIdType === 'mal' })
-        : buildStreamUrl(streamMovie, activeProviderId),
-    [streamMovie, activeProviderId, twoEmbedIdType],
+    () => buildStreamUrl(streamMovie, activeProviderId),
+    [streamMovie, activeProviderId],
   )
 
   const streamUrl = useMemo(
@@ -11078,7 +11061,7 @@ export function WatchScreen({
     }
   }
 
-  // MegaPlay (VidNest), MegaBuzz, EmbedMaster, CineSrc, VidRift, MegaVid, and 2Embed post playback events to the parent window.
+  // MegaPlay (VidNest), MegaBuzz, EmbedMaster, CineSrc, VidRift, and MegaVid post playback events to the parent window.
   useEffect(() => {
     if (
       activeProviderId !== 'megaplay' &&
@@ -11086,8 +11069,7 @@ export function WatchScreen({
       activeProviderId !== 'embedmaster' &&
       activeProviderId !== 'cinesrc' &&
       activeProviderId !== 'vidrift' &&
-      activeProviderId !== 'megavid' &&
-      activeProviderId !== '2embed'
+      activeProviderId !== 'megavid'
     ) {
       return
     }
@@ -11103,8 +11085,7 @@ export function WatchScreen({
         !event.origin.includes('embedmaster') &&
         !event.origin.includes('cinesrc.st') &&
         !event.origin.includes('vidrift.in') &&
-        !event.origin.includes('megavid.buzz') &&
-        !event.origin.includes('2embed.stream')
+        !event.origin.includes('megavid.buzz')
       ) {
         return
       }
@@ -11917,7 +11898,7 @@ export function WatchScreen({
       ) : streamUrl && !opensExternally ? (
         <iframe
           ref={streamIframeRef}
-          key={`${activeProviderId}-${season}-${episode}-${activeProviderId === '2embed' ? twoEmbedIdType : 'std'}-${resumeSeconds > 0 ? 'resumed' : 'fresh'}`}
+          key={`${activeProviderId}-${season}-${episode}-${resumeSeconds > 0 ? 'resumed' : 'fresh'}`}
           className="stream-player"
           src={streamUrl}
           title={`${movie.title} stream`}
@@ -12218,7 +12199,7 @@ export function WatchScreen({
                       return false
                     }
                     const isAnimeProvider = animeProviderIds.includes(provider.id)
-                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora')
+                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt')
                   })
 
     const filteredOptions = getOrderedServerOptions(rawFilteredOptions, serverOrder)
@@ -12624,25 +12605,6 @@ export function WatchScreen({
               </button>
             )}
           </div>
-
-          {activeProviderId === '2embed' && Boolean(streamMovie.anilistId) && Boolean(streamMovie.malId) && (
-            <div className="watch-lang-toggle" role="group" aria-label="2Embed source ID">
-              <button
-                type="button"
-                className={twoEmbedIdType === 'anilist' ? 'active' : ''}
-                onClick={() => setTwoEmbedIdType('anilist')}
-              >
-                AniList
-              </button>
-              <button
-                type="button"
-                className={twoEmbedIdType === 'mal' ? 'active' : ''}
-                onClick={() => setTwoEmbedIdType('mal')}
-              >
-                MAL ID
-              </button>
-            </div>
-          )}
 
           {(isAnimeMovie || isHentai) && (
             <div className="watch-lang-toggle" role="group" aria-label="Audio language">

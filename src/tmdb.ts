@@ -13,6 +13,7 @@ export type StreamProvider =
   | 'bingeapi'
   | 'vidsrcsh'
   | 'vidora'
+  | 'vidbolt'
   | 'rivestream'
   | 'vidrift'
   | 'primesrc'
@@ -45,6 +46,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'bingeapi' ||
     value === 'vidsrcsh' ||
     value === 'vidora' ||
+    value === 'vidbolt' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -180,6 +182,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'Vidora',
     logo: 'VD',
     description: 'Movies, TV & Anime · Fallback',
+  },
+  {
+    id: 'vidbolt',
+    name: 'VidBolt',
+    logo: 'VBL',
+    description: 'Movies, TV & Anime',
   },
   {
     id: 'rivestream',
@@ -1050,6 +1058,46 @@ export function buildVidoraUrl(movie: Movie): string {
   return `https://vidora.ac/movie/${encodeURIComponent(tmdbId)}`
 }
 
+export function buildVidBoltUrl(movie: Movie): string {
+  const episode = Math.max(1, movie.streamEpisode ?? 1)
+  const anilistId =
+    movie.anilistId ??
+    (movie.id && movie.id.startsWith('anilist-')
+      ? Number(movie.id.replace('anilist-', ''))
+      : movie.id && movie.id.startsWith('al-')
+        ? Number(movie.id.replace('al-', ''))
+        : undefined)
+
+  if ((movie.isAnime || movie.anilistId || movie.id?.startsWith('anilist-') || movie.id?.startsWith('al-')) && anilistId && !isNaN(anilistId)) {
+    return `https://vidbolt.pro/anime/${encodeURIComponent(anilistId)}/${episode}`
+  }
+
+  const tmdbId =
+    movie.tmdbId ??
+    (movie.id &&
+    !movie.id.startsWith('tt') &&
+    !movie.id.startsWith('anilist-') &&
+    !movie.id.startsWith('al-') &&
+    /^\d+$/.test(movie.id)
+      ? Number(movie.id)
+      : undefined)
+  if (!tmdbId || isNaN(tmdbId)) {
+    return ''
+  }
+
+  if (
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+  ) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    return `https://vidbolt.pro/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
+  }
+
+  return `https://vidbolt.pro/movie/${encodeURIComponent(tmdbId)}`
+}
+
 export function buildClickHostUrl(movie: Movie): string {
   const identifier = movie.tmdbId
     ? String(movie.tmdbId)
@@ -1471,6 +1519,10 @@ export function buildStreamUrl(
 
   if (provider === 'vidora') {
     return buildVidoraUrl(movie)
+  }
+
+  if (provider === 'vidbolt') {
+    return buildVidBoltUrl(movie)
   }
 
   if (provider === 'rivestream') {
