@@ -25,6 +25,7 @@ export type StreamProvider =
   | 'embedwave'
   | 'nhdapi'
   | 'yenime'
+  | '2embed'
   | 'vidsync'
   | 'multiembed-vip'
   | 'clickhost'
@@ -56,6 +57,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'embedmaster' ||
     value === 'nhdapi' ||
     value === 'yenime' ||
+    value === '2embed' ||
     value === 'vidsync' ||
     value === 'multiembed-vip' ||
     value === 'clickhost' ||
@@ -250,6 +252,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     name: 'Yenime',
     logo: 'YN',
     description: 'Anime · MAL ID',
+  },
+  {
+    id: '2embed',
+    name: '2Embed',
+    logo: '2E',
+    description: 'Anime · AniList & MAL',
   },
   {
     id: 'vidsync',
@@ -939,6 +947,46 @@ function buildYenimeUrl(movie: Movie): string {
   return `https://api.yenime.net/anime/${encodeURIComponent(malId)}/${episode}?autoplay=true&color=e50914`
 }
 
+export function build2EmbedAnimeUrl(
+  movie: Movie,
+  options?: { autoplay?: boolean; preferMal?: boolean },
+): string {
+  const episode = Math.max(1, movie.streamEpisode ?? 1)
+  const autoplay = options?.autoplay ?? true
+  const anilistId =
+    movie.anilistId ||
+    (movie.id && movie.id.startsWith('anilist-')
+      ? Number(movie.id.replace('anilist-', ''))
+      : movie.id && movie.id.startsWith('al-')
+        ? Number(movie.id.replace('al-', ''))
+        : undefined)
+  const malId =
+    movie.malId ||
+    (movie.id && movie.id.startsWith('mal-')
+      ? Number(movie.id.replace('mal-', ''))
+      : undefined)
+
+  const buildAniListUrl = (id: number | string) =>
+    `https://2embed.stream/anime/${encodeURIComponent(id)}/${encodeURIComponent(episode)}/play${autoplay ? '?autoplay=true' : ''}`
+
+  const buildMalUrl = (id: number | string) =>
+    `https://2embed.stream/anime/stream?id=${encodeURIComponent(id)}&e=${encodeURIComponent(episode)}&type=MAL_ID${autoplay ? '&autoplay=true' : ''}`
+
+  if (options?.preferMal && malId && !isNaN(Number(malId))) {
+    return buildMalUrl(malId)
+  }
+
+  if (anilistId && !isNaN(Number(anilistId))) {
+    return buildAniListUrl(anilistId)
+  }
+
+  if (malId && !isNaN(Number(malId))) {
+    return buildMalUrl(malId)
+  }
+
+  return ''
+}
+
 export function buildMegaVidUrl(movie: Movie): string {
   const anilistId =
     movie.anilistId ||
@@ -979,10 +1027,10 @@ export function buildVidoraUrl(movie: Movie): string {
   const tmdbId =
     movie.tmdbId ??
     (movie.id &&
-    !movie.id.startsWith('tt') &&
-    !movie.id.startsWith('anilist-') &&
-    !movie.id.startsWith('al-') &&
-    /^\d+$/.test(movie.id)
+      !movie.id.startsWith('tt') &&
+      !movie.id.startsWith('anilist-') &&
+      !movie.id.startsWith('al-') &&
+      /^\d+$/.test(movie.id)
       ? Number(movie.id)
       : undefined)
   if (!tmdbId || isNaN(tmdbId)) {
@@ -1411,6 +1459,10 @@ export function buildStreamUrl(
 
   if (provider === 'yenime') {
     return buildYenimeUrl(movie)
+  }
+
+  if (provider === '2embed') {
+    return build2EmbedAnimeUrl(movie)
   }
 
   if (provider === 'vidsrcsh') {

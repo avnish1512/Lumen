@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { buildBingeApiUrl, buildRivestreamUrl, buildStreamUrl, buildVidoraUrl, buildVidSrcShUrl, defaultStreamProvider, isStreamProvider, streamProviderOptions } from './tmdb'
+import {
+  build2EmbedAnimeUrl,
+  buildBingeApiUrl,
+  buildRivestreamUrl,
+  buildStreamUrl,
+  buildVidoraUrl,
+  buildVidSrcShUrl,
+  defaultStreamProvider,
+  isStreamProvider,
+  streamProviderOptions,
+} from './tmdb'
 import type { Movie } from './omdb'
 
 describe('CineSrc server integration', () => {
@@ -409,6 +419,73 @@ describe('CineSrc server integration', () => {
 
     const tvUrl = buildStreamUrl(tvShow, 'nhdapi')
     expect(tvUrl).toContain('https://nhdapi.com/tv/94997/2/3')
+  })
+
+  it('includes 2Embed in streamProviderOptions and builds AniList and MAL endpoints with optional autoplay', () => {
+    expect(isStreamProvider('2embed')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === '2embed')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('2Embed')
+    expect(option?.logo).toBe('2E')
+
+    const baseAnime: Movie = {
+      id: 'anilist-16498',
+      anilistId: 16498,
+      malId: 16498,
+      isAnime: true,
+      streamEpisode: 3,
+      rank: 1,
+      title: 'Attack on Titan',
+      logoTitle: 'Attack on Titan',
+      label: 'Anime',
+      type: 'Anime',
+      genres: ['Action', 'Anime'],
+      year: '2013',
+      runtime: '24 min',
+      rating: '9.0',
+      maturity: 'TV-MA',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Anime synopsis',
+      cast: [],
+      director: '',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+
+    // AniList endpoint (with autoplay default & without autoplay)
+    expect(buildStreamUrl(baseAnime, '2embed')).toBe(
+      'https://2embed.stream/anime/16498/3/play?autoplay=true',
+    )
+    expect(build2EmbedAnimeUrl(baseAnime, { autoplay: false })).toBe(
+      'https://2embed.stream/anime/16498/3/play',
+    )
+
+    // MyAnimeList endpoint when explicitly preferred or when AniList ID is absent
+    const malAnime: Movie = {
+      ...baseAnime,
+      id: 'mal-5114',
+      anilistId: undefined,
+      malId: 5114,
+      streamEpisode: 4,
+    }
+    expect(buildStreamUrl(malAnime, '2embed')).toBe(
+      'https://2embed.stream/anime/stream?id=5114&e=4&type=MAL_ID&autoplay=true',
+    )
+    expect(build2EmbedAnimeUrl(malAnime, { autoplay: false })).toBe(
+      'https://2embed.stream/anime/stream?id=5114&e=4&type=MAL_ID',
+    )
+    expect(
+      build2EmbedAnimeUrl({ ...baseAnime, malId: 5114 }, { preferMal: true, autoplay: true }),
+    ).toBe('https://2embed.stream/anime/stream?id=5114&e=3&type=MAL_ID&autoplay=true')
+
+    // Clamps episode <= 0 to 1 and parses al- / anilist- prefixes
+    expect(
+      build2EmbedAnimeUrl({ ...baseAnime, id: 'al-21', anilistId: undefined, malId: undefined, streamEpisode: 0 }),
+    ).toBe('https://2embed.stream/anime/21/1/play?autoplay=true')
   })
 
   it('correctly distinguishes admin main account from regular accounts', async () => {
