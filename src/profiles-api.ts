@@ -11,11 +11,17 @@ export type RemoteProfile = {
   serverOrder?: string[]
 }
 
-export async function fetchAccountProfiles(
+export type FetchAccountProfilesResult = {
+  ok: boolean
+  configured?: boolean
+  profiles: RemoteProfile[] | null
+}
+
+export async function fetchAccountProfilesDetailed(
   email: string,
-): Promise<RemoteProfile[] | null> {
+): Promise<FetchAccountProfilesResult> {
   if (!email) {
-    return null
+    return { ok: false, profiles: null }
   }
 
   try {
@@ -27,13 +33,24 @@ export async function fetchAccountProfiles(
     }
 
     if (!response.ok || !body.ok) {
-      return null
+      return { ok: false, configured: body.configured, profiles: null }
     }
 
-    return Array.isArray(body.profiles) ? body.profiles : null
+    return {
+      ok: true,
+      configured: body.configured,
+      profiles: Array.isArray(body.profiles) ? body.profiles : null,
+    }
   } catch {
-    return null
+    return { ok: false, profiles: null }
   }
+}
+
+export async function fetchAccountProfiles(
+  email: string,
+): Promise<RemoteProfile[] | null> {
+  const result = await fetchAccountProfilesDetailed(email)
+  return result.ok ? result.profiles : null
 }
 
 export async function saveAccountProfiles(

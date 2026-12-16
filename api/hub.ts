@@ -824,15 +824,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           return
         }
         let remoteProfiles: StoredProfile[] | null = null
+        let dbFetchFailed = false
         if (config) {
           try {
             remoteProfiles = await fetchAccountProfiles(config, email)
-          } catch {}
+          } catch {
+            dbFetchFailed = true
+          }
         }
         if (remoteProfiles && remoteProfiles.length > 0) {
           inMemoryProfilesMap.set(email, remoteProfiles)
         } else {
-          remoteProfiles = inMemoryProfilesMap.get(email) ?? null
+          const cached = inMemoryProfilesMap.get(email) ?? null
+          if (cached && cached.length > 0) {
+            remoteProfiles = cached
+          } else if (dbFetchFailed) {
+            res.status(502).json({ ok: false, configured: Boolean(config), error: 'Could not load profiles.', profiles: null })
+            return
+          }
         }
         res.status(200).json({ ok: true, configured: Boolean(config), profiles: remoteProfiles })
         return
@@ -897,16 +906,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         let history: Record<string, unknown> = {}
 
         if (config) {
-          try {
-            if (targetUserId) {
-              const resData = await fetchUserWatchProgress(config, targetUserId, queryProfile || null)
-              records = resData.records
-              history = resData.history
-            } else if (queryKey) {
-              const old = await fetchWatchHistory(config, queryKey)
-              if (old) history = old
-            }
-          } catch {}
+          if (targetUserId) {
+            const resData = await fetchUserWatchProgress(config, targetUserId, queryProfile || null)
+            records = resData.records
+            history = resData.history
+          } else if (queryKey) {
+            const old = await fetchWatchHistory(config, queryKey)
+            if (old) history = old
+          }
         }
 
         res.status(200).json({
@@ -920,30 +927,42 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return
       }
 
-      // POST / PUT
+      // POST / PUT / DELETE
       const keyParts = body.key ? String(body.key).split('::') : []
-      const bodyUser = keyParts[0]?.toLowerCase() || (body.user_id ? String(body.user_id).toLowerCase() : '')
+      const recordObj =
+        body.record && typeof body.record === 'object'
+          ? (body.record as Record<string, unknown>)
+          : null
+      const firstBatchRecord =
+        Array.isArray(body.records) && body.records[0] && typeof body.records[0] === 'object'
+          ? (body.records[0] as Record<string, unknown>)
+          : null
+      const recordUser =
+        (typeof recordObj?.user_id === 'string' && recordObj.user_id.trim()) ||
+        (typeof recordObj?.id === 'string' && recordObj.id.split('::')[0]) ||
+        (typeof firstBatchRecord?.user_id === 'string' && firstBatchRecord.user_id.trim()) ||
+        (typeof firstBatchRecord?.id === 'string' && firstBatchRecord.id.split('::')[0]) ||
+        ''
+      const bodyUser =
+        keyParts[0]?.trim().toLowerCase() ||
+        (body.user_id ? String(body.user_id).trim().toLowerCase() : '') ||
+        recordUser.trim().toLowerCase()
       const targetUserId = authenticatedUserId || bodyUser
       let reqProfile = (
         qv(req.query.profile) ??
         qv(req.query.profile_name) ??
         (body.profile ? String(body.profile) : '') ??
         (body.profile_name ? String(body.profile_name) : '') ??
-        (typeof body.record === 'object' && body.record !== null && 'profile_name' in body.record && (body.record as Record<string, unknown>).profile_name
-          ? String((body.record as Record<string, unknown>).profile_name)
-          : '') ??
+        (recordObj?.profile_name ? String(recordObj.profile_name) : '') ??
         ''
       ).trim()
       if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
         reqProfile = keyParts[1].trim()
       }
 
-      if (authenticatedUserId && body.key) {
-        const requestedUser = String(body.key).split('::')[0].toLowerCase()
-        if (requestedUser && requestedUser !== authenticatedUserId) {
-          res.status(403).json({ ok: false, error: 'Forbidden. You cannot modify another account\'s watch history.' })
-          return
-        }
+      if (authenticatedUserId && bodyUser && bodyUser !== authenticatedUserId) {
+        res.status(403).json({ ok: false, error: 'Forbidden. You cannot modify another account\'s watch history.' })
+        return
       }
 
       if (!targetUserId || targetUserId === 'guest@apple-tv.com') {
@@ -960,15 +979,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         if (typeof tmdbId === 'string' || typeof tmdbId === 'number') extraDeleteIds.push(tmdbId)
         if (typeof imdbId === 'string' || typeof imdbId === 'number') extraDeleteIds.push(imdbId)
         if (config && contentId) {
-          try {
-            await deleteUserWatchRecord(
-              config,
-              targetUserId,
-              contentId,
-              extraDeleteIds,
-              reqProfile || null,
-            )
-          } catch {}
+          await deleteUserWatchRecord(
+            config,
+            targetUserId,
+            contentId,
+            extraDeleteIds,
+            reqProfile || null,
+          )
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
@@ -977,9 +994,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       // 1. Batch progress records (e.g. offline queue flush)
       if (Array.isArray(body.records)) {
         if (config) {
-          try {
-            await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
-          } catch {}
+          await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
@@ -988,9 +1003,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       // 2. Single WatchProgressRecord
       if (body.record && typeof body.record === 'object') {
         if (config) {
-          try {
-            await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
-          } catch {}
+          await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
@@ -1022,9 +1035,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         }
 
         if (config) {
-          try {
-            await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
-          } catch {}
+          await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
         }
         res.status(200).json({ ok: true, configured: Boolean(config), record: rec })
         return
@@ -1035,9 +1046,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const defaultKey = reqProfile ? `${targetUserId}::${reqProfile}::continue_watching` : `${targetUserId}::continue_watching`
         const key = String(body.key || defaultKey).trim()
         if (config) {
-          try {
-            await saveWatchHistory(config, key, body.history as Record<string, unknown>)
-          } catch {}
+          await saveWatchHistory(config, key, body.history as Record<string, unknown>)
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return

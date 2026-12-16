@@ -110,6 +110,7 @@ import { MangaScreen } from './MangaScreen'
 import { searchAnime, syncAnimeProgressToAniList, fetchAnimeByOptions, getAnimeDetails, fetchAnimeListByIds, fetchAnimeRelationsAndRecommendations, type AnimeSeasonInfo } from './anilist'
 import {
   fetchAccountProfiles as fetchRemoteProfiles,
+  fetchAccountProfilesDetailed as fetchRemoteProfilesDetailed,
   saveAccountProfiles as saveRemoteProfiles,
   verifyRemoteLordPin,
   saveRemoteLordPin,
@@ -3373,24 +3374,38 @@ function App() {
     }
 
     if (oldName !== newName) {
-      const oldSaved = window.localStorage.getItem(`${savedMoviesKey}.${oldName}`)
-      if (oldSaved) {
-        window.localStorage.setItem(`${savedMoviesKey}.${newName}`, oldSaved)
-        window.localStorage.removeItem(`${savedMoviesKey}.${oldName}`)
+      const editEmail = editAccount?.email?.trim().toLowerCase() || ''
+      const oldLower = oldName.trim().toLowerCase()
+      const newLower = newName.trim().toLowerCase()
+      const migrateStoragePair = (prefix: string) => {
+        const candidates = [
+          editEmail ? `${prefix}.${editEmail}.${oldName}` : '',
+          editEmail ? `${prefix}.${editEmail}.${oldLower}` : '',
+          `${prefix}.${oldName}`,
+        ].filter(Boolean)
+        const target = editEmail && editEmail !== 'guest@apple-tv.com'
+          ? (prefix === watchHistoryKey || prefix === removedHistoryKey
+            ? `${prefix}.${editEmail}.${newLower}`
+            : `${prefix}.${editEmail}.${newName}`)
+          : (prefix === watchHistoryKey || prefix === removedHistoryKey
+            ? `${prefix}.guest.${newLower}`
+            : `${prefix}.${newName}`)
+        for (const srcKey of candidates) {
+          const val = window.localStorage.getItem(srcKey)
+          if (val) {
+            if (!window.localStorage.getItem(target)) {
+              window.localStorage.setItem(target, val)
+            }
+            window.localStorage.removeItem(srcKey)
+          }
+        }
       }
-      const oldLiked = window.localStorage.getItem(`${likedMoviesKey}.${oldName}`)
-      if (oldLiked) {
-        window.localStorage.setItem(`${likedMoviesKey}.${newName}`, oldLiked)
-        window.localStorage.removeItem(`${likedMoviesKey}.${oldName}`)
-      }
-      const oldHistory = window.localStorage.getItem(`${watchHistoryKey}.${oldName}`)
-      if (oldHistory) {
-        window.localStorage.setItem(`${watchHistoryKey}.${newName}`, oldHistory)
-        window.localStorage.removeItem(`${watchHistoryKey}.${oldName}`)
-      }
+      migrateStoragePair(savedMoviesKey)
+      migrateStoragePair(likedMoviesKey)
+      migrateStoragePair(watchHistoryKey)
 
       if (currentUser && currentUser.name === oldName) {
-        setCurrentUser({ name: newName, email: currentUser.email })
+        setCurrentUser({ name: newName, email: currentUser.email, avatarColor })
       }
     }
   }
@@ -3617,23 +3632,21 @@ function App() {
     }
 
     let active = true
-    void fetchRemoteProfiles(email).then((remote) => {
+    void fetchRemoteProfilesDetailed(email).then((result) => {
       if (!active) {
         return
       }
-      if (remote && remote.length > 0) {
-        setProfiles(remote)
+      if (result.ok && result.profiles && result.profiles.length > 0) {
+        setProfiles(result.profiles)
         try {
-          window.localStorage.setItem(profilesKeyFor(account), JSON.stringify(remote))
+          window.localStorage.setItem(profilesKeyFor(account), JSON.stringify(result.profiles))
         } catch {
           // ignore quota / serialization errors
         }
-      } else {
-        // The backend has no list yet (or the fetch failed). Only seed it from
-        // THIS device if the device actually has a user-saved profile list.
-        // Never push the synthetic default (just "Children") — otherwise a
-        // fresh/second device would wipe the account's real profiles created
-        // elsewhere.
+      } else if (result.ok) {
+        // Backend confirmed ok with no remote profile list yet. Only seed it
+        // from THIS device if the device actually has a user-saved profile list.
+        // Never overwrite server profiles on network errors or with synthetic defaults.
         let hasSavedLocal = false
         try {
           hasSavedLocal = Boolean(window.localStorage.getItem(profilesKeyFor(account)))
@@ -4817,7 +4830,7 @@ function App() {
           progress: nextProgress,
           progressSeconds: movie.progressSeconds ?? existing?.progressSeconds,
           durationSeconds: movie.durationSeconds ?? existing?.durationSeconds,
-          completed: movie.completed ?? existing?.completed,
+          completed: Boolean(movie.completed || nextProgress >= 95),
           seasonNumber: movie.streamSeason ?? existing?.seasonNumber,
           episodeNumber: movie.streamEpisode ?? existing?.episodeNumber,
         },
@@ -4853,7 +4866,7 @@ function App() {
   }, [aniListToken, currentUser])
 
   const updatePlaybackProgress = useCallback(
-    (movie: Movie, progressSeconds: number, durationSeconds: number, completed = false) => {
+    (movie: Movie, progressSeconds: number, durationSeconds: number, completed = false, keepalive = false) => {
       unmarkMovieRemoved(movie, currentUser)
       const safeDuration = durationSeconds > 0 ? durationSeconds : 7200
       const safeProgress = Math.max(0, Math.min(safeDuration, progressSeconds))
@@ -4913,7 +4926,7 @@ function App() {
           completed: isCompleted,
           movie: updatedMovie,
         }
-        void saveWatchProgressRecord(record, profileName)
+        void saveWatchProgressRecord(record, profileName, keepalive ? { keepalive: true } : undefined)
       }
     },
     [currentUser],
@@ -6848,12 +6861,17 @@ function App() {
                 avatarColor: user?.avatarColor || 'red',
               }
               setTempUser(sanitizedUser)
-              const initialProfiles = readProfilesFor(sanitizedUser)
-              setProfiles(initialProfiles)
-              try {
-                window.localStorage.setItem(profilesKeyFor(sanitizedUser), JSON.stringify(initialProfiles))
-              } catch {
-                // ignore
+              if (Array.isArray(user?.profiles) && user.profiles.length > 0) {
+                setProfiles(user.profiles)
+                try {
+                  window.localStorage.setItem(profilesKeyFor(sanitizedUser), JSON.stringify(user.profiles))
+                } catch {
+                  // ignore
+                }
+              } else {
+                // Only use cached/fallback profiles in state without persisting synthetic
+                // defaults into localStorage, so remote profiles never get overwritten.
+                setProfiles(readProfilesFor(sanitizedUser))
               }
               try { window.sessionStorage.setItem('lumen.splash-done', '1') } catch { /* ignore */ }
               setShowSplash(false)
@@ -6899,6 +6917,9 @@ function App() {
               setCurrentUser(finalUser)
               try {
                 window.localStorage.setItem(currentUserKey, JSON.stringify(finalUser))
+                if (finalUser.email && list.length > 0 && !window.localStorage.getItem(profilesKeyFor(finalUser))) {
+                  window.localStorage.setItem(profilesKeyFor(finalUser), JSON.stringify(list))
+                }
               } catch { }
               const targetScreen =
                 loginBackScreen && loginBackScreen !== 'profiles' && loginBackScreen !== 'login'
@@ -9926,6 +9947,7 @@ type WatchScreenProps = {
     progressSeconds: number,
     durationSeconds: number,
     completed?: boolean,
+    keepalive?: boolean,
   ) => void
   onStreamSandboxChange: (enabled: boolean) => void
   onStreamProviderChange: (provider: StreamProvider) => void
@@ -10765,7 +10787,7 @@ export function WatchScreen({
   const lastSavedPosRef = useRef<number>(initialSavedPos)
 
   const reportProgress = useCallback(
-    (isCompleted = false, immediate = false, overridePos?: number) => {
+    (isCompleted = false, immediate = false, overridePos?: number, keepalive = false) => {
       if (!onUpdateProgress) return
       const currentPos = overridePos !== undefined ? overridePos : currentTimeRef.current
       const dur = durationRef.current > 0 ? durationRef.current : 7200
@@ -10775,26 +10797,26 @@ export function WatchScreen({
       }
       lastSavedTimeRef.current = now
       lastSavedPosRef.current = currentPos
-      onUpdateProgress(streamMovie, currentPos, dur, isCompleted)
+      onUpdateProgress(streamMovie, currentPos, dur, isCompleted, keepalive)
     },
     [onUpdateProgress, streamMovie],
   )
 
   const handleBackWithProgress = useCallback(() => {
-    reportProgress(false, true)
+    reportProgress(false, true, undefined, true)
     onBack()
   }, [reportProgress, onBack])
 
   useEffect(() => {
     const handleUnload = () => {
-      reportProgress(false, true)
+      reportProgress(false, true, undefined, true)
     }
     window.addEventListener('beforeunload', handleUnload)
     window.addEventListener('pagehide', handleUnload)
     return () => {
       window.removeEventListener('beforeunload', handleUnload)
       window.removeEventListener('pagehide', handleUnload)
-      reportProgress(false, true)
+      reportProgress(false, true, undefined, true)
     }
   }, [reportProgress])
 
@@ -12906,7 +12928,7 @@ function SearchScreen({
 
 type LoginScreenProps = {
   currentUser: UserInfo | null
-  onLogin: (user: UserInfo) => void
+  onLogin: (user: UserInfo & { profiles?: UserProfile[] }) => void
   onLogout: () => void
   onBack: () => void
   onSwitchProfile: () => void
@@ -13239,16 +13261,39 @@ export function LoginScreen({
     // No password is baked into the client.
     setLoading(true)
     const ok = await verifyCredentials(trimmedEmail, trimmedPassword)
-    setLoading(false)
 
     if (!ok) {
+      setLoading(false)
       setError('Invalid email or password.')
       return
     }
 
+    // Fetch the account's cloud profiles (with a bounded timeout) BEFORE opening
+    // the profile chooser so a second device immediately shows real profiles
+    // instead of flashing synthetic defaults or racing user clicks.
+    let remoteProfiles: UserProfile[] | undefined
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    try {
+      const profileResult = await Promise.race([
+        fetchRemoteProfilesDetailed(trimmedEmail),
+        new Promise<{ ok: false; profiles: null }>((resolve) => {
+          timeoutId = setTimeout(() => resolve({ ok: false, profiles: null }), 2500)
+        }),
+      ])
+      if (profileResult.ok && profileResult.profiles && profileResult.profiles.length > 0) {
+        remoteProfiles = profileResult.profiles
+      }
+    } catch {
+      // Fall back to default profiles flow if fetch fails
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId)
+      setLoading(false)
+    }
+
     onLogin({
-      name: trimmedEmail.split('@')[0],
+      name: remoteProfiles?.[0]?.name || trimmedEmail.split('@')[0],
       email: trimmedEmail,
+      profiles: remoteProfiles,
     })
   }
 

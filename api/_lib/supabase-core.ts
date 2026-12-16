@@ -265,10 +265,20 @@ export async function fetchUserWatchProgress(
 ): Promise<{ records: WatchProgressRecord[]; history: Record<string, unknown> }> {
   const normUser = userId.trim().toLowerCase()
   const normProfile = profileName?.trim().toLowerCase() || ''
-  const prefix = normProfile ? `${normUser}::${normProfile}` : normUser
-  const url = `${config.url}/rest/v1/account_watch_history?key=like.${encodeURIComponent(
-    prefix,
-  )}::*&select=key,data,updated_at`
+  // Match all profile formats stored over time in a single PostgREST query:
+  // 1) 2-segment profile composite row: `email::profile`
+  // 2) 3+/4-segment itemized or `continue_watching` rows: `email::profile::*`
+  // 3) Structured columns (`account_email`, `profile_name`), case-insensitively
+  const orClause = normProfile
+    ? `or=(key.ilike.${encodeURIComponent(`${normUser}::${normProfile}`)},key.ilike.${encodeURIComponent(
+        `${normUser}::${normProfile}::*`,
+      )},and(account_email.ilike.${encodeURIComponent(normUser)},profile_name.ilike.${encodeURIComponent(
+        normProfile,
+      )}))`
+    : `or=(key.ilike.${encodeURIComponent(normUser)},key.ilike.${encodeURIComponent(
+        `${normUser}::*`,
+      )},account_email.ilike.${encodeURIComponent(normUser)})`
+  const url = `${config.url}/rest/v1/account_watch_history?${orClause}&select=key,data,updated_at`
 
   const response = await fetch(url, { headers: restHeaders(config) })
   if (!response.ok) {
@@ -339,13 +349,26 @@ export async function fetchUserWatchProgress(
     if (!data || typeof data !== 'object') continue
 
     // Strict profile isolation: never allow rows belonging to another profile
-    // into the requested profile's Continue Watching rail.
+    // into the requested profile's Continue Watching rail. Supports both:
+    // - 3+/4-segment keys: email::profile::contentId(::s#e#)
+    // - 2-segment composite keys: email::profile
     if (normProfile) {
       const rowKeyParts = String(row.key || '').toLowerCase().split('::')
-      const keyProfile = rowKeyParts.length >= 3 ? rowKeyParts[1] : ''
+      const keyUser = rowKeyParts[0] || ''
+      if (keyUser && keyUser !== normUser) {
+        continue
+      }
+      const keyProfile =
+        rowKeyParts.length >= 2 && rowKeyParts[1] !== 'continue_watching' ? rowKeyParts[1] : ''
       const dataProfile =
         typeof data.profile_name === 'string' ? data.profile_name.trim().toLowerCase() : ''
-      if ((keyProfile && keyProfile !== normProfile) || (dataProfile && dataProfile !== normProfile)) {
+      if (keyProfile && keyProfile !== normProfile) {
+        continue
+      }
+      if (dataProfile && dataProfile !== normProfile) {
+        continue
+      }
+      if (!keyProfile && !dataProfile) {
         continue
       }
     }
@@ -456,7 +479,7 @@ export async function saveUserWatchRecord(
   profileName?: string | null,
 ): Promise<{ ok: boolean; conflictSkipped?: boolean }> {
   const normUser = userId.trim().toLowerCase()
-  const normProfile = (profileName || record.profile_name || '').trim().toLowerCase()
+  const normProfile = (record.profile_name || profileName || '').trim().toLowerCase()
   const key = buildWatchRecordKey(
     normUser,
     record.content_id,
@@ -563,13 +586,18 @@ export async function batchSaveUserWatchRecords(
   profileName?: string | null,
 ): Promise<{ ok: boolean; savedCount: number }> {
   let savedCount = 0
+  let lastError: unknown = null
   for (const record of records) {
     try {
       const res = await saveUserWatchRecord(config, userId, record, profileName)
       if (res.ok) savedCount++
-    } catch {
+    } catch (err) {
+      lastError = err
       // Continue saving remaining records
     }
+  }
+  if (records.length > 0 && savedCount === 0 && lastError) {
+    throw lastError instanceof Error ? lastError : new Error('Supabase batch watch progress write failed.')
   }
   return { ok: true, savedCount }
 }
@@ -635,35 +663,40 @@ export async function deleteUserWatchRecord(
     }
   }
 
-  // 2. Also remove from legacy composite continue_watching dictionary (and purge row if empty)
-  try {
-    const compositeKey = `${userPrefix}::continue_watching`
-    const existing = await fetchWatchHistory(config, compositeKey)
-    if (existing) {
-      let modified = false
-      for (const [key, item] of Object.entries(existing)) {
-        const itemMovie = (item as any)?.movie || item
-        const itemId = String((itemMovie as any)?.id || key)
-        const itemTmdbId = String((itemMovie as any)?.tmdbId || '')
-        const itemImdbId = String((itemMovie as any)?.imdbId || '')
-        if (
-          idsToDelete.has(key) ||
-          idsToDelete.has(itemId) ||
-          idsToDelete.has(itemId.replace(/^(movie|tv)-/, '')) ||
-          (itemTmdbId && idsToDelete.has(itemTmdbId)) ||
-          (itemImdbId && idsToDelete.has(itemImdbId))
-        ) {
-          delete existing[key]
-          modified = true
+  // 2. Also remove from legacy composite dictionaries (both ::continue_watching
+  //    and 2-segment email::profile rows) and purge any row if empty
+  const compositeKeys = normProfile
+    ? [`${userPrefix}::continue_watching`, userPrefix]
+    : [`${userPrefix}::continue_watching`, normUser]
+  for (const compositeKey of compositeKeys) {
+    try {
+      const existing = await fetchWatchHistory(config, compositeKey)
+      if (existing) {
+        let modified = false
+        for (const [key, item] of Object.entries(existing)) {
+          const itemMovie = (item as any)?.movie || item
+          const itemId = String((itemMovie as any)?.id || key)
+          const itemTmdbId = String((itemMovie as any)?.tmdbId || '')
+          const itemImdbId = String((itemMovie as any)?.imdbId || '')
+          if (
+            idsToDelete.has(key) ||
+            idsToDelete.has(itemId) ||
+            idsToDelete.has(itemId.replace(/^(movie|tv)-/, '')) ||
+            (itemTmdbId && idsToDelete.has(itemTmdbId)) ||
+            (itemImdbId && idsToDelete.has(itemImdbId))
+          ) {
+            delete existing[key]
+            modified = true
+          }
+        }
+        if (modified) {
+          // saveWatchHistory automatically hard-deletes the row if `existing` is now `{}`
+          await saveWatchHistory(config, compositeKey, existing)
         }
       }
-      if (modified) {
-        // saveWatchHistory automatically hard-deletes the row if `existing` is now `{}`
-        await saveWatchHistory(config, compositeKey, existing)
-      }
+    } catch {
+      // Best-effort
     }
-  } catch {
-    // Best-effort
   }
 
   return { ok: true }

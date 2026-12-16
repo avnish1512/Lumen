@@ -1490,17 +1490,24 @@ function profilesDevProxy(env: Record<string, string | undefined>): Plugin {
               return
             }
             let profiles: StoredProfile[] | null = null
+            let dbFetchFailed = false
             if (config) {
               try {
                 profiles = await fetchAccountProfiles(config, email)
               } catch {
-                // ignore fetch failure
+                dbFetchFailed = true
               }
             }
             if (profiles && profiles.length > 0) {
               devProfilesMap.set(email, profiles)
             } else {
-              profiles = devProfilesMap.get(email) ?? null
+              const cached = devProfilesMap.get(email) ?? null
+              if (cached && cached.length > 0) {
+                profiles = cached
+              } else if (dbFetchFailed) {
+                sendJson(res, 502, { ok: false, configured: Boolean(config), error: 'Could not load profiles.', profiles: null })
+                return
+              }
             }
             sendJson(res, 200, { ok: true, configured: Boolean(config), profiles })
             return
@@ -1716,17 +1723,13 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             let history: Record<string, unknown> = {}
 
             if (config) {
-              try {
-                if (targetUserId) {
-                  const resData = await fetchUserWatchProgress(config, targetUserId, reqProfile || null)
-                  records = resData.records
-                  history = resData.history
-                } else if (queryKey) {
-                  const old = await fetchWatchHistory(config, queryKey)
-                  if (old) history = old
-                }
-              } catch {
-                // ignore fetch failure
+              if (targetUserId) {
+                const resData = await fetchUserWatchProgress(config, targetUserId, reqProfile || null)
+                records = resData.records
+                history = resData.history
+              } else if (queryKey) {
+                const old = await fetchWatchHistory(config, queryKey)
+                if (old) history = old
               }
             }
 
@@ -1749,26 +1752,41 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             const body = raw ? (JSON.parse(raw) as Record<string, any>) : {}
             const requestUrl = new URL(req.url ?? '/', 'http://localhost')
             const keyParts = body.key ? String(body.key).split('::') : (requestUrl.searchParams.get('key')?.split('::') ?? [])
+            const recordObj =
+              body.record && typeof body.record === 'object'
+                ? (body.record as Record<string, unknown>)
+                : null
+            const firstBatchRecord =
+              Array.isArray(body.records) && body.records[0] && typeof body.records[0] === 'object'
+                ? (body.records[0] as Record<string, unknown>)
+                : null
+            const recordUser =
+              (typeof recordObj?.user_id === 'string' && recordObj.user_id.trim()) ||
+              (typeof recordObj?.id === 'string' && recordObj.id.split('::')[0]) ||
+              (typeof firstBatchRecord?.user_id === 'string' && firstBatchRecord.user_id.trim()) ||
+              (typeof firstBatchRecord?.id === 'string' && firstBatchRecord.id.split('::')[0]) ||
+              ''
+            const bodyUser =
+              keyParts[0]?.trim().toLowerCase() ||
+              (body.user_id ? String(body.user_id).trim().toLowerCase() : '') ||
+              recordUser.trim().toLowerCase()
 
-            const targetUserId = authenticatedUserId || (keyParts[0]?.toLowerCase() || (body.user_id ? String(body.user_id).toLowerCase() : ''))
+            const targetUserId = authenticatedUserId || bodyUser
             let reqProfile = (
               requestUrl.searchParams.get('profile') ??
               requestUrl.searchParams.get('profile_name') ??
               (body.profile ? String(body.profile) : '') ??
               (body.profile_name ? String(body.profile_name) : '') ??
-              (body.record?.profile_name ? String(body.record.profile_name) : '') ??
+              (recordObj?.profile_name ? String(recordObj.profile_name) : '') ??
               ''
             ).trim()
             if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
               reqProfile = keyParts[1].trim()
             }
 
-            if (authenticatedUserId && body.key) {
-              const requestedUser = String(body.key).split('::')[0].toLowerCase()
-              if (requestedUser && requestedUser !== authenticatedUserId) {
-                sendJson(res, 403, { ok: false, error: "Forbidden. You cannot modify another account's watch history." })
-                return
-              }
+            if (authenticatedUserId && bodyUser && bodyUser !== authenticatedUserId) {
+              sendJson(res, 403, { ok: false, error: "Forbidden. You cannot modify another account's watch history." })
+              return
             }
 
             if (!targetUserId || targetUserId === 'guest@apple-tv.com') {
@@ -1781,11 +1799,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
               const contentId = String(body.content_id || body.contentId || body.movieId || body.id || requestUrl.searchParams.get('content_id') || requestUrl.searchParams.get('movieId') || '').trim()
               const tmdbId = body.tmdb_id || body.tmdbId || requestUrl.searchParams.get('tmdb_id') || requestUrl.searchParams.get('tmdbId')
               if (config && contentId) {
-                try {
-                  await deleteUserWatchRecord(config, targetUserId, contentId, tmdbId ? [tmdbId] : [], reqProfile || null)
-                } catch {
-                  // ignore
-                }
+                await deleteUserWatchRecord(config, targetUserId, contentId, tmdbId ? [tmdbId] : [], reqProfile || null)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config) })
               return
@@ -1794,11 +1808,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             // 1. Batch progress records (e.g. offline queue flush)
             if (Array.isArray(body.records)) {
               if (config) {
-                try {
-                  await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
-                } catch {
-                  // ignore
-                }
+                await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config) })
               return
@@ -1807,11 +1817,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             // 2. Single WatchProgressRecord
             if (body.record && typeof body.record === 'object') {
               if (config) {
-                try {
-                  await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
-                } catch {
-                  // ignore
-                }
+                await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config) })
               return
@@ -1843,11 +1849,7 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
               }
 
               if (config) {
-                try {
-                  await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
-                } catch {
-                  // ignore
-                }
+                await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config), record: rec })
               return
@@ -1860,22 +1862,14 @@ function watchHistoryDevProxy(env: Record<string, string | undefined>): Plugin {
             const movieData = body.movieData
             if (movieId && movieData && typeof movieData === 'object') {
               if (config) {
-                try {
-                  await updateMovieProgress(config, key, movieId, movieData)
-                } catch {
-                  // ignore save failure
-                }
+                await updateMovieProgress(config, key, movieId, movieData)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config) })
               return
             }
             if (history && typeof history === 'object') {
               if (config) {
-                try {
-                  await saveWatchHistory(config, key, history)
-                } catch {
-                  // ignore save failure
-                }
+                await saveWatchHistory(config, key, history)
               }
               sendJson(res, 200, { ok: true, configured: Boolean(config) })
               return

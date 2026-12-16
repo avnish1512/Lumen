@@ -3,11 +3,16 @@ import {
   buildWatchRecordKey,
   fetchUserWatchProgress,
   saveUserWatchRecord,
+  batchSaveUserWatchRecords,
   deleteUserWatchRecord,
 } from '../api/_lib/supabase-core'
+import { fetchAccountProfilesDetailed } from './profiles-api'
 import {
   fetchAccountWatchProgress,
   saveWatchProgressRecord,
+  flushOfflineProgressQueue,
+  addToOfflineQueue,
+  getOfflineQueue,
   clearWatchProgressCache,
   type WatchProgressRecord,
 } from './watch-history-api'
@@ -294,6 +299,170 @@ describe('Profile-Aware Continue Watching Database & API Integration', () => {
       expect(Object.keys(res.history)).toHaveLength(1)
       expect(res.records).toHaveLength(1)
       expect(res.records[0].progress_seconds).toBe(70)
+    })
+
+    it('recovers 2-segment email::profile composite rows on laptop login while keeping other profiles isolated', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          {
+            key: 'mobile@example.com::Alice',
+            data: {
+              '550': {
+                movie: { id: 'movie-550', tmdbId: 550, tmdbType: 'movie', title: 'Fight Club' },
+                progress: 24,
+                progressSeconds: 1728,
+                durationSeconds: 7200,
+                updatedAt: 5000,
+              },
+            },
+          },
+          {
+            key: 'mobile@example.com::bob',
+            data: {
+              '999': {
+                movie: { id: 'movie-999', title: 'Bob Secret Movie' },
+                progress: 50,
+                updatedAt: 9000,
+              },
+            },
+          },
+          {
+            key: 'mobile@example.com',
+            data: {
+              '777': {
+                movie: { id: 'movie-777', title: 'Legacy Unscoped Movie' },
+                progress: 30,
+                updatedAt: 6000,
+              },
+            },
+          },
+        ],
+      } as Response)
+
+      const aliceRes = await fetchUserWatchProgress(mockConfig, 'mobile@example.com', 'alice')
+      expect(Object.keys(aliceRes.history)).toEqual(['movie-550'])
+      expect(aliceRes.history['movie-999']).toBeUndefined()
+      expect(aliceRes.history['movie-777']).toBeUndefined()
+    })
+
+    it('deletes movie entries from both ::continue_watching and 2-segment email::profile composite rows', async () => {
+      const deletedUrls: string[] = []
+      const postedKeys: string[] = []
+      globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          deletedUrls.push(url)
+          return { ok: true } as Response
+        }
+        if (url.includes('select=data') && !init?.method) {
+          if (url.includes(encodeURIComponent('user@example.com::alice::continue_watching'))) {
+            return { ok: true, json: async () => [] } as Response
+          }
+          if (url.includes(encodeURIComponent('user@example.com::alice'))) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  data: {
+                    '331': { movie: { id: '331', title: 'Jurassic Park III' } },
+                    '602': { movie: { id: '602', title: 'Another Movie' } },
+                  },
+                },
+              ],
+            } as Response
+          }
+        }
+        if (init?.method === 'POST') {
+          postedKeys.push(JSON.parse(String(init.body))[0]?.key)
+          return { ok: true } as Response
+        }
+        return { ok: true, json: async () => [] } as Response
+      })
+
+      const res = await deleteUserWatchRecord(mockConfig, 'user@example.com', '331', [], 'alice')
+      expect(res.ok).toBe(true)
+      expect(postedKeys).toContain('user@example.com::alice')
+      expect(deletedUrls.some((u) => u.includes(encodeURIComponent('user@example.com::alice::331')))).toBe(true)
+    })
+
+    it('throws in batchSaveUserWatchRecords if all saves fail so flushOfflineProgressQueue keeps queued progress', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        text: async () => 'DB down',
+      } as Response)
+
+      const rec: WatchProgressRecord = {
+        id: 'user@example.com::alice::550',
+        user_id: 'user@example.com',
+        profile_name: 'alice',
+        content_id: '550',
+        content_type: 'movie',
+        season_number: null,
+        episode_number: null,
+        progress_seconds: 900,
+        duration_seconds: 7200,
+        updated_at: new Date().toISOString(),
+        completed: false,
+      }
+
+      await expect(batchSaveUserWatchRecords(mockConfig, 'user@example.com', [rec], 'alice')).rejects.toThrow()
+
+      addToOfflineQueue(rec)
+      const flushed = await flushOfflineProgressQueue()
+      expect(flushed).toBe(false)
+      expect(getOfflineQueue()).toHaveLength(1)
+    })
+
+    it('distinguishes failed profile fetch from empty remote profile list', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: async () => ({ ok: false, error: 'DB unavailable', profiles: null }),
+      } as Response)
+
+      const errRes = await fetchAccountProfilesDetailed('user@example.com')
+      expect(errRes.ok).toBe(false)
+      expect(errRes.profiles).toBeNull()
+
+      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, configured: true, profiles: [{ name: 'Avnish', avatarColor: 'red' }] }),
+      } as Response)
+
+      const okRes = await fetchAccountProfilesDetailed('user@example.com')
+      expect(okRes.ok).toBe(true)
+      expect(okRes.profiles).toEqual([{ name: 'Avnish', avatarColor: 'red' }])
+    })
+
+    it('supports keepalive option on saveWatchProgressRecord for mobile/tab unload durability', async () => {
+      let capturedInit: RequestInit | undefined
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedInit = init
+        return { ok: true, json: async () => ({ ok: true }) } as Response
+      })
+
+      await saveWatchProgressRecord(
+        {
+          id: 'user@example.com::alice::550',
+          user_id: 'user@example.com',
+          profile_name: 'alice',
+          content_id: '550',
+          content_type: 'movie',
+          season_number: null,
+          episode_number: null,
+          progress_seconds: 1200,
+          duration_seconds: 7200,
+          updated_at: new Date().toISOString(),
+          completed: false,
+          movie: { id: 'movie-550', title: 'Fight Club' },
+        },
+        'alice',
+        { keepalive: true },
+      )
+
+      expect(capturedInit?.keepalive).toBe(true)
     })
   })
 })

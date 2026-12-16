@@ -309,6 +309,41 @@ export async function fetchAccountWatchProgress(
   }
 }
 
+function compactMovieForKeepalive(movie?: Record<string, any>): Record<string, any> | undefined {
+  if (!movie || typeof movie !== 'object') return movie
+  return {
+    id: movie.id,
+    tmdbId: movie.tmdbId,
+    imdbId: movie.imdbId,
+    tmdbType: movie.tmdbType,
+    title: movie.title,
+    year: movie.year,
+    type: movie.type,
+    poster: movie.poster,
+    still: movie.still,
+    hero: movie.hero,
+    runtime: movie.runtime,
+    rating: movie.rating,
+    maturity: movie.maturity,
+    genres: Array.isArray(movie.genres) ? movie.genres.slice(0, 6) : undefined,
+    streamSeason: movie.streamSeason,
+    streamEpisode: movie.streamEpisode,
+    isAnime: movie.isAnime,
+    isHentaiOcean: movie.isHentaiOcean,
+    isPhub: movie.isPhub,
+    isPhub1: movie.isPhub1,
+    isPhub2: movie.isPhub2,
+    isPhub3: movie.isPhub3,
+    isPhub4: movie.isPhub4,
+    isJav: movie.isJav,
+    isAdultEmbed: movie.isAdultEmbed,
+    progress: movie.progress,
+    progressSeconds: movie.progressSeconds,
+    durationSeconds: movie.durationSeconds,
+    completed: movie.completed,
+  }
+}
+
 /**
  * Save progress for a movie or episode to Supabase.
  * If offline, retains progress in local offline queue and syncs when back online.
@@ -316,6 +351,7 @@ export async function fetchAccountWatchProgress(
 export async function saveWatchProgressRecord(
   record: WatchProgressRecord,
   profileName?: string,
+  options?: { keepalive?: boolean },
 ): Promise<{ ok: boolean; queuedOffline?: boolean }> {
   if (!record.user_id || record.user_id.toLowerCase() === 'guest@apple-tv.com') {
     return { ok: true }
@@ -341,22 +377,45 @@ export async function saveWatchProgressRecord(
       bodyPayload.profile = effectiveProfile
     }
 
-    const response = await fetch('/api/watch-history', {
+    let serialized = JSON.stringify(bodyPayload)
+    let useKeepalive = Boolean(options?.keepalive)
+    if (useKeepalive && serialized.length > 60_000) {
+      const compactPayload = {
+        ...bodyPayload,
+        record: {
+          ...recordWithProfile,
+          movie: compactMovieForKeepalive(recordWithProfile.movie),
+        },
+      }
+      const compactSerialized = JSON.stringify(compactPayload)
+      if (compactSerialized.length <= 60_000) {
+        serialized = compactSerialized
+      } else {
+        useKeepalive = false
+      }
+    }
+
+    const fetchInit: RequestInit = {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(bodyPayload),
-    })
+      body: serialized,
+    }
+    if (useKeepalive) {
+      fetchInit.keepalive = true
+    }
+
+    const response = await fetch('/api/watch-history', fetchInit)
 
     if (!response.ok) {
       // Server error or network glitch: queue for retry
-      enqueueOfflineProgress(record)
+      enqueueOfflineProgress(recordWithProfile)
       return { ok: false, queuedOffline: true }
     }
 
     return { ok: true }
   } catch {
     // Network failure: retain locally
-    enqueueOfflineProgress(record)
+    enqueueOfflineProgress(recordWithProfile)
     return { ok: false, queuedOffline: true }
   }
 }
