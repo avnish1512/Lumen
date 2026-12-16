@@ -400,4 +400,117 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     fireEvent.click(accountRender.getByRole('button', { name: 'Reset Order' }))
     expect(onResetServerOrder).toHaveBeenCalled()
   })
+
+  it('shows 2Embed only on anime WatchScreen and hides it on movies and TV shows', () => {
+    const baseMovie = {
+      id: 'movie-27205',
+      tmdbId: 27205,
+      tmdbType: 'movie' as const,
+      rank: 1,
+      title: 'Inception',
+      logoTitle: 'Inception',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Sci-Fi'],
+      year: '2010',
+      runtime: '148 min',
+      rating: '8.8',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Mind-bending thriller',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+
+    const { rerender, unmount } = render(
+      <WatchScreen
+        movie={baseMovie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('radio', { name: '2Embed' })).not.toBeInTheDocument()
+
+    rerender(
+      <WatchScreen
+        movie={{
+          ...baseMovie,
+          id: 'tv-1396',
+          tmdbId: 1396,
+          tmdbType: 'tv',
+          type: 'Series',
+          title: 'Breaking Bad',
+          streamSeason: 1,
+          streamEpisode: 1,
+        }}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="bingeapi"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('radio', { name: '2Embed' })).not.toBeInTheDocument()
+
+    rerender(
+      <WatchScreen
+        movie={{
+          ...baseMovie,
+          id: 'anilist-16498',
+          tmdbId: undefined,
+          tmdbType: undefined,
+          anilistId: 16498,
+          malId: 16498,
+          isAnime: true,
+          type: 'Anime',
+          genres: ['Action', 'Anime'],
+          title: 'Attack on Titan',
+          streamEpisode: 1,
+        }}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="2embed"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByRole('radio', { name: '2Embed' }).length).toBeGreaterThan(0)
+    unmount()
+  })
 })
