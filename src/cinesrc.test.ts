@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   build2EmbedAnimeUrl,
   buildBingeApiUrl,
+  buildEmbedHeavenUrl,
   buildRivestreamUrl,
   buildStreamUrl,
   buildVidBoltUrl,
@@ -389,6 +390,69 @@ describe('CineSrc server integration', () => {
     expect(
       buildVidBoltUrl({ ...anime, id: 'al-21', anilistId: undefined, streamEpisode: 0 }),
     ).toBe('https://vidbolt.pro/anime/21/1')
+  })
+
+  it('includes EmbedHeaven in streamProviderOptions and builds movie, TV, anime, and legacy IMDb URLs', () => {
+    expect(isStreamProvider('embedheaven')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'embedheaven')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('EmbedHeaven')
+    expect(option?.logo).toBe('EH')
+
+    const movie: Movie = {
+      id: 'movie-550',
+      tmdbId: 550,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Fight Club',
+      logoTitle: 'Fight Club',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Drama'],
+      year: '1999',
+      runtime: '139 min',
+      rating: '8.8',
+      maturity: 'R',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'David Fincher',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const tv: Movie = {
+      ...movie,
+      id: 'tv-108978',
+      tmdbId: 108978,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 1,
+      streamEpisode: 1,
+    }
+    const anime: Movie = {
+      ...movie,
+      id: 'anilist-21',
+      tmdbId: undefined,
+      anilistId: 21,
+      isAnime: true,
+      streamEpisode: 1,
+    }
+    const legacyImdb: Movie = {
+      ...movie,
+      id: 'tt0137523',
+      tmdbId: undefined,
+      imdbId: 'tt0137523',
+    }
+
+    expect(buildEmbedHeavenUrl(movie)).toBe('https://player.embedheaven.st/movie/550')
+    expect(buildStreamUrl(movie, 'embedheaven')).toBe('https://player.embedheaven.st/movie/550')
+    expect(buildStreamUrl(tv, 'embedheaven')).toBe('https://player.embedheaven.st/tv/108978/1/1')
+    expect(buildStreamUrl(anime, 'embedheaven')).toBe('https://player.embedheaven.st/anime/21/1')
+    expect(buildStreamUrl(legacyImdb, 'embedheaven')).toBe('https://player.embedheaven.st/embed?id=tt0137523&type=movie')
   })
 
   it('includes Rivestream in streamProviderOptions and builds movie/TV embed URLs', () => {

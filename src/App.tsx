@@ -373,6 +373,7 @@ const ADULT_ONLY_PROVIDER_IDS = new Set([
 const ANIME_ONLY_PROVIDER_IDS = new Set([
   'vidora',
   'vidbolt',
+  'embedheaven',
   'nhdapi',
   'yenime',
   'clickhost',
@@ -401,7 +402,7 @@ function buildMovieSmartServerCandidates(
     if (isAnimeMovie) {
       return movie.tmdbId ? true : isAnimeProv
     }
-    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt'
+    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven'
   })
 
   const ordered = preferredProviderId
@@ -856,6 +857,7 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'vidsrcsh' ||
     value === 'vidora' ||
     value === 'vidbolt' ||
+    value === 'embedheaven' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -10066,9 +10068,9 @@ export function WatchScreen({
   }, [movie.id])
 
   const isAdmin = isMainAccount(currentUser?.email || currentUserEmail)
-  const animeProviderIds: StreamProvider[] = ['vidora', 'vidbolt', 'nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
+  const animeProviderIds: StreamProvider[] = ['vidora', 'vidbolt', 'embedheaven', 'nhdapi', 'yenime', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
   const mainstreamProviders: StreamProvider[] = [
-    'bingeapi', 'vidsrcsh', 'vidora', 'vidbolt', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+    'bingeapi', 'vidsrcsh', 'vidora', 'vidbolt', 'embedheaven', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
     'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
   ]
   const disabledList = disabledServers || []
@@ -10112,7 +10114,7 @@ export function WatchScreen({
                       : (starProvider && animeProviderIds.includes(starProvider))
                         ? starProvider
                         : enabledAnimeFallback
-                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'vidbolt' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'vidbolt' || chosenProvider === 'embedheaven' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
                     ? chosenProvider
                     : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
@@ -12199,7 +12201,7 @@ export function WatchScreen({
                       return false
                     }
                     const isAnimeProvider = animeProviderIds.includes(provider.id)
-                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt')
+                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven')
                   })
 
     const filteredOptions = getOrderedServerOptions(rawFilteredOptions, serverOrder)

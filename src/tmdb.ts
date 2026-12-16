@@ -14,6 +14,7 @@ export type StreamProvider =
   | 'vidsrcsh'
   | 'vidora'
   | 'vidbolt'
+  | 'embedheaven'
   | 'rivestream'
   | 'vidrift'
   | 'primesrc'
@@ -47,6 +48,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'vidsrcsh' ||
     value === 'vidora' ||
     value === 'vidbolt' ||
+    value === 'embedheaven' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -187,6 +189,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     id: 'vidbolt',
     name: 'VidBolt',
     logo: 'VBL',
+    description: 'Movies, TV & Anime',
+  },
+  {
+    id: 'embedheaven',
+    name: 'EmbedHeaven',
+    logo: 'EH',
     description: 'Movies, TV & Anime',
   },
   {
@@ -1098,6 +1106,60 @@ export function buildVidBoltUrl(movie: Movie): string {
   return `https://vidbolt.pro/movie/${encodeURIComponent(tmdbId)}`
 }
 
+export function buildEmbedHeavenUrl(movie: Movie): string {
+  const episode = Math.max(1, movie.streamEpisode ?? 1)
+  const isTv =
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    typeof movie.streamSeason === 'number'
+
+  const anilistId =
+    movie.anilistId ??
+    (movie.id && movie.id.startsWith('anilist-')
+      ? Number(movie.id.replace('anilist-', ''))
+      : movie.id && movie.id.startsWith('al-')
+        ? Number(movie.id.replace('al-', ''))
+        : undefined)
+
+  if (
+    (movie.isAnime ||
+      movie.anilistId ||
+      movie.id?.startsWith('anilist-') ||
+      movie.id?.startsWith('al-')) &&
+    anilistId &&
+    !isNaN(anilistId)
+  ) {
+    return `https://player.embedheaven.st/anime/${encodeURIComponent(anilistId)}/${episode}`
+  }
+
+  const tmdbId =
+    movie.tmdbId ??
+    (movie.id &&
+    !movie.id.startsWith('tt') &&
+    !movie.id.startsWith('anilist-') &&
+    !movie.id.startsWith('al-') &&
+    /^\d+$/.test(movie.id)
+      ? Number(movie.id)
+      : undefined)
+
+  if (tmdbId && !isNaN(tmdbId)) {
+    if (isTv) {
+      const season = Math.max(1, movie.streamSeason ?? 1)
+      return `https://player.embedheaven.st/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
+    }
+    return `https://player.embedheaven.st/movie/${encodeURIComponent(tmdbId)}`
+  }
+
+  const imdbId =
+    movie.imdbId || (movie.id && movie.id.startsWith('tt') ? movie.id : '')
+  if (imdbId) {
+    return `https://player.embedheaven.st/embed?id=${encodeURIComponent(imdbId)}&type=${isTv ? 'tv' : 'movie'}`
+  }
+
+  return ''
+}
+
 export function buildClickHostUrl(movie: Movie): string {
   const identifier = movie.tmdbId
     ? String(movie.tmdbId)
@@ -1523,6 +1585,10 @@ export function buildStreamUrl(
 
   if (provider === 'vidbolt') {
     return buildVidBoltUrl(movie)
+  }
+
+  if (provider === 'embedheaven') {
+    return buildEmbedHeavenUrl(movie)
   }
 
   if (provider === 'rivestream') {

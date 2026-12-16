@@ -382,7 +382,7 @@ async function fetchTmdbRelated(tmdbId: string | number, mediaType: 'movie' | 't
               }
             }
           }
-        } catch {}
+        } catch { }
       }
 
       // 2. Recommendations (algorithmically related by TMDB)
