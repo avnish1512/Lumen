@@ -3981,6 +3981,7 @@ function App() {
   // 'drama' pulls TMDB results (played via TMDB id).
   const [searchMode, setSearchMode] = useState<'anime' | 'drama'>('anime')
   const [searchResults, setSearchResults] = useState<Movie[]>([])
+  const [lastSearchKey, setLastSearchKey] = useState('')
   const [searchRecommendations, setSearchRecommendations] = useState<Movie[]>(() => initialCache?.searchRecommendations ?? [])
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
@@ -5596,6 +5597,13 @@ function App() {
         return
       }
 
+      if (screen !== 'detail' && screen !== 'watch') {
+        const currentScroll = getScrollPosition()
+        if (currentScroll > 0) {
+          lastScrollPositionsRef.current[screen] = currentScroll
+        }
+      }
+
       const prevScreen = screen !== 'detail' && screen !== 'watch' ? screen : detailBackScreen
       const newDetailBackScreen = isLordAdultMovie(safeMovie) && prevScreen !== 'lord' ? 'lord' : prevScreen
       setDetailBackScreen(newDetailBackScreen)
@@ -6559,6 +6567,7 @@ function App() {
     setSearchResults([])
     setSearchError('')
     setSearchQuery('')
+    setLastSearchKey('')
   }, [])
 
   const performSearch = useCallback(async (query: string) => {
@@ -6568,6 +6577,7 @@ function App() {
       return
     }
 
+    const searchKey = `${designMode}::${designMode === 'netflix' ? searchMode : 'all'}::${trimmedQuery}`
     setSearchLoading(true)
     setSearchError('')
 
@@ -6603,6 +6613,7 @@ function App() {
 
           const filteredResults = finalResults.filter((m) => !isLordAdultMovie(m))
           setSearchResults(filteredResults)
+          setLastSearchKey(searchKey)
 
           if (filteredResults.length === 0) {
             setSearchError('No results found. Try another title.')
@@ -6623,6 +6634,7 @@ function App() {
 
           const filteredResults = finalResults.filter((m) => !isLordAdultMovie(m))
           setSearchResults(filteredResults)
+          setLastSearchKey(searchKey)
 
           if (filteredResults.length === 0) {
             setSearchError('No results found. Try another title.')
@@ -6646,6 +6658,7 @@ function App() {
 
         const filteredResults = finalResults.filter((m) => !isLordAdultMovie(m))
         setSearchResults(filteredResults)
+        setLastSearchKey(searchKey)
 
         if (filteredResults.length === 0) {
           setSearchError('No titles found. Try another title.')
@@ -6656,6 +6669,7 @@ function App() {
         error instanceof Error ? error.message : 'Could not search.'
       setSearchError(message)
       setSearchResults([])
+      setLastSearchKey('')
     } finally {
       setSearchLoading(false)
     }
@@ -7059,6 +7073,7 @@ function App() {
           <SearchScreen
             query={searchQuery}
             results={searchResults}
+            lastSearchedKey={lastSearchKey}
             categoryTiles={searchCategoryTiles}
             loading={searchLoading}
             error={searchError}
@@ -12849,6 +12864,7 @@ export function WatchScreen({
 type SearchScreenProps = {
   query: string
   results: Movie[]
+  lastSearchedKey: string
   categoryTiles: SearchCategoryTile[]
   loading: boolean
   error: string
@@ -12866,6 +12882,7 @@ type SearchScreenProps = {
 function SearchScreen({
   query,
   results,
+  lastSearchedKey,
   categoryTiles,
   loading,
   error,
@@ -12879,19 +12896,36 @@ function SearchScreen({
   searchMode,
   onSearchModeChange,
 }: SearchScreenProps) {
+  const onSearchRef = useRef(onSearch)
+  const onClearRef = useRef(onClear)
+  const hasClearableStateRef = useRef(false)
+  hasClearableStateRef.current = results.length > 0 || Boolean(error) || lastSearchedKey !== ''
+
+  useEffect(() => {
+    onSearchRef.current = onSearch
+    onClearRef.current = onClear
+  }, [onSearch, onClear])
+
   useEffect(() => {
     const trimmed = query.trim()
     if (!trimmed) {
-      onClear()
+      if (hasClearableStateRef.current) {
+        onClearRef.current()
+      }
+      return
+    }
+
+    const currentSearchKey = `${designMode}::${designMode === 'netflix' ? searchMode : 'all'}::${trimmed}`
+    if (currentSearchKey === lastSearchedKey) {
       return
     }
 
     const timer = setTimeout(() => {
-      onSearch(trimmed)
+      onSearchRef.current(trimmed)
     }, 400)
 
     return () => clearTimeout(timer)
-  }, [query, onSearch, onClear])
+  }, [query, designMode, searchMode, lastSearchedKey])
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -12959,7 +12993,6 @@ function SearchScreen({
               aria-pressed={searchMode === 'anime'}
               onClick={() => {
                 onSearchModeChange('anime')
-                if (query.trim()) onSearch(query)
               }}
             >
               Anime
@@ -12970,7 +13003,6 @@ function SearchScreen({
               aria-pressed={searchMode === 'drama'}
               onClick={() => {
                 onSearchModeChange('drama')
-                if (query.trim()) onSearch(query)
               }}
             >
               Drama
