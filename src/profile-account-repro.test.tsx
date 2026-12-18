@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -53,5 +53,19 @@ describe('profile and account routes', () => {
     render(<App />)
 
     expect(await screen.findByRole('heading', { name: "Who's watching?" })).toBeInTheDocument()
+  })
+
+  it('returns to home rather than profile select when clicking Back on the Account page', async () => {
+    seedSignedInUser()
+    window.history.replaceState({ screen: 'profiles', historyIndex: 1 }, '', '#profiles')
+    window.location.hash = '#login'
+
+    render(<App />)
+
+    const backButton = await screen.findByRole('button', { name: /Back to Lumen/i })
+    fireEvent.click(backButton)
+
+    expect(screen.queryByRole('heading', { name: "Who's watching?" })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Account' })).not.toBeInTheDocument()
   })
 })

@@ -4364,7 +4364,9 @@ function App() {
   )
 
   const openProfileOrLogin = () => {
-    setLoginBackScreen(screen)
+    if (screen !== 'login' && screen !== 'profiles') {
+      setLoginBackScreen(screen)
+    }
     setScreen('login')
   }
 
@@ -4383,7 +4385,9 @@ function App() {
   }
 
   const openManageProfiles = () => {
-    setLoginBackScreen(screen)
+    if (screen !== 'login' && screen !== 'profiles') {
+      setLoginBackScreen(screen)
+    }
     setTempUser(currentUser)
     setScreen('profiles')
   }
@@ -7053,11 +7057,14 @@ function App() {
               setScreen('login')
             }}
             onBack={() => {
-              if (historyIndexRef.current > 0) {
-                window.history.back()
-              } else {
-                setScreen(loginBackScreen || 'home')
-              }
+              const target: Screen =
+                loginBackScreen &&
+                loginBackScreen !== 'login' &&
+                loginBackScreen !== 'profiles' &&
+                loginBackScreen !== 'lord'
+                  ? loginBackScreen
+                  : 'home'
+              setScreen(target, { replace: true })
             }}
             onSwitchProfile={() => {
               setTempUser(currentUser)
@@ -7094,7 +7101,7 @@ function App() {
                 loginBackScreen && loginBackScreen !== 'profiles' && loginBackScreen !== 'login'
                   ? loginBackScreen
                   : 'home'
-              setScreen(targetScreen)
+              setScreen(targetScreen, { replace: true })
               setTempUser(null)
             }}
             onAddProfile={handleAddProfile}
