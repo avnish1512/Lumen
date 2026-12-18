@@ -30,7 +30,6 @@ import {
   Mic,
   MoreHorizontal,
   MoreVertical,
-  Pause,
   Play,
   Plus,
   RefreshCcw,
@@ -40,8 +39,6 @@ import {
   Trash2,
   Tv,
   Users,
-  Volume2,
-  VolumeX,
   X,
   ThumbsUp,
   ThumbsDown,
@@ -180,7 +177,7 @@ import {
   setCustomAnimePoster,
   type AnimeArtwork,
 } from './posters'
-import { fetchTrailerYoutubeId } from './kinocheck'
+import { HeroTrailerPreview } from './HeroTrailerPreview'
 import { WatchRecommenderEntry } from './watch-recommender/WatchRecommender'
 import { SplashScreen } from './SplashScreen'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -7378,154 +7375,6 @@ function App() {
   )
 }
 
-function HeroTrailerPreview({ movie }: { movie: Movie }) {
-  const [youtubeId, setYoutubeId] = useState<string | null>(null)
-  const [started, setStarted] = useState(false)
-  const [trailerOn, setTrailerOn] = useState(true)
-  const [muted, setMuted] = useState(true)
-  const [playToken, setPlayToken] = useState(0)
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
-
-  // Reset the preview only when a genuinely different title opens. NOTE: this
-  // deliberately does NOT depend on movie.tmdbId — streaming hydration updates
-  // the tmdbId on the same title, and re-running here would restart a trailer
-  // the viewer had turned off.
-  useEffect(() => {
-    setStarted(false)
-    setTrailerOn(true)
-    setMuted(true)
-    setPlayToken(0)
-  }, [movie.id])
-
-  // Resolve the trailer id: anime use their AniList id directly, movies/TV are
-  // looked up through KinoCheck (by TMDB/IMDb id).
-  useEffect(() => {
-    let active = true
-    setYoutubeId(null)
-
-    void fetchTrailerYoutubeId(movie).then((id) => {
-      if (active) {
-        setYoutubeId(id)
-      }
-    })
-
-    return () => {
-      active = false
-    }
-  }, [movie.id, movie.tmdbId])
-
-  // Show the poster first, then play the trailer once automatically.
-  useEffect(() => {
-    if (!youtubeId) {
-      return
-    }
-    const startTimer = window.setTimeout(() => setStarted(true), 900)
-    return () => window.clearTimeout(startTimer)
-  }, [youtubeId])
-
-  // Listen for the YouTube player's "ended" event so the trailer reverts to the
-  // poster after playing once (instead of freezing on a black end frame).
-  useEffect(() => {
-    if (!trailerOn) {
-      return
-    }
-    const handleMessage = (event: MessageEvent) => {
-      if (typeof event.data !== 'string' || !event.origin.includes('youtube')) {
-        return
-      }
-      try {
-        const data = JSON.parse(event.data)
-        if (data.event === 'onStateChange' && data.info === 0) {
-          setTrailerOn(false)
-        }
-      } catch {
-        // ignore non-JSON player chatter
-      }
-    }
-    window.addEventListener('message', handleMessage)
-    return () => window.removeEventListener('message', handleMessage)
-  }, [trailerOn, playToken])
-
-  const handleIframeLoad = () => {
-    // Subscribe to player events (needed to receive onStateChange over
-    // postMessage with enablejsapi).
-    iframeRef.current?.contentWindow?.postMessage(
-      JSON.stringify({ event: 'listening', id: youtubeId, channel: 'widget' }),
-      '*',
-    )
-  }
-
-  const toggleMute = () => {
-    setMuted((current) => {
-      const next = !current
-      iframeRef.current?.contentWindow?.postMessage(
-        JSON.stringify({ event: 'command', func: next ? 'mute' : 'unMute', args: [] }),
-        '*',
-      )
-      return next
-    })
-  }
-
-  const toggleTrailer = () => {
-    if (trailerOn) {
-      // Turn the trailer off — the poster shows through.
-      setTrailerOn(false)
-    } else {
-      // Start it again from the top (muted so autoplay is allowed).
-      setMuted(true)
-      setPlayToken((token) => token + 1)
-      setTrailerOn(true)
-    }
-  }
-
-  if (!youtubeId || !started) {
-    return null
-  }
-
-  // No loop — the trailer plays through once on open.
-  const src =
-    `https://www.youtube-nocookie.com/embed/${youtubeId}` +
-    `?autoplay=1&mute=1&controls=0&modestbranding=1&playsinline=1&rel=0&start=8&enablejsapi=1`
-
-  return (
-    <div className={`hero-trailer-preview${trailerOn ? ' is-playing' : ''}`}>
-      {trailerOn && (
-        <iframe
-          key={`${youtubeId}-${playToken}`}
-          ref={iframeRef}
-          src={src}
-          title="Trailer preview"
-          allow="autoplay; encrypted-media"
-          frameBorder="0"
-          onLoad={handleIframeLoad}
-        />
-      )}
-
-      <div className="hero-trailer-controls">
-        {trailerOn && (
-          <button
-            type="button"
-            className="hero-trailer-btn"
-            onClick={toggleMute}
-            aria-label={muted ? 'Unmute trailer' : 'Mute trailer'}
-            title={muted ? 'Unmute' : 'Mute'}
-          >
-            {muted ? <VolumeX /> : <Volume2 />}
-          </button>
-        )}
-        <button
-          type="button"
-          className="hero-trailer-btn"
-          onClick={toggleTrailer}
-          aria-label={trailerOn ? 'Turn off trailer' : 'Play trailer'}
-          title={trailerOn ? 'Turn off trailer' : 'Play trailer'}
-        >
-          {trailerOn ? <Pause /> : <Play />}
-        </button>
-      </div>
-    </div>
-  )
-}
 
 function HeroSynopsis({ text, netflix }: { text: string; netflix?: boolean }) {
   const [expanded, setExpanded] = useState(false)

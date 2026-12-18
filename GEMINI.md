@@ -7,7 +7,7 @@ Use this guide as the authoritative file index to locate features quickly before
 ### Core App, Routing & UI
 - **Main App & Screens**: [App.tsx](file:///f:/Lumen/src/App.tsx) — `HomeScreen`, `DetailScreen`, `WatchScreen`, `SearchScreen`, `ProfilesScreen`, `LoginScreen`, `LordScreen`, `ContinueWatchingRail`, `buildMovieSmartServerCandidates`, `renderWatchServerOptions`.
 - **Styles & Themes**: [App.css](file:///f:/Lumen/src/App.css), [index.css](file:///f:/Lumen/src/index.css), [SplashScreen.css](file:///f:/Lumen/src/SplashScreen.css).
-- **Entry, Splash & Error Handling**: [main.tsx](file:///f:/Lumen/src/main.tsx), [SplashScreen.tsx](file:///f:/Lumen/src/SplashScreen.tsx), [ErrorBoundary.tsx](file:///f:/Lumen/src/ErrorBoundary.tsx), [seo.ts](file:///f:/Lumen/src/seo.ts).
+- **Entry, Splash & Error Handling**: [main.tsx](file:///f:/Lumen/src/main.tsx), [SplashScreen.tsx](file:///f:/Lumen/src/SplashScreen.tsx), [HeroTrailerPreview.tsx](file:///f:/Lumen/src/HeroTrailerPreview.tsx), [ErrorBoundary.tsx](file:///f:/Lumen/src/ErrorBoundary.tsx), [seo.ts](file:///f:/Lumen/src/seo.ts).
 
 ### Streaming Providers & Media Catalogs
 - **Providers & Stream URLs**: [tmdb.ts](file:///f:/Lumen/src/tmdb.ts) — `StreamProvider`, `isStreamProvider`, `streamProviderOptions`, `buildStreamUrl`, per-provider URL builders (`BingeAPI`, `VidSrc.sh`, `Vidora`, `VidBolt`, `EmbedHeaven`, `Rivestream`, `VidRift`, `CineSrc`, `VidCore`, `AutoEmbed`, `VSEmbed`, `VidSrc Buzz`, `EmbedWave`, `PrimeSrc`, `EmbedMaster`, `NHD Stream`, `Yenime`, `2Embed`, `ClickHost`, `VidNest`, `MegaPlay`, `MegaVid`, etc.), plus TMDB rails/seasons/episodes.
