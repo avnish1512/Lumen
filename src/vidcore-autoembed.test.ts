@@ -235,4 +235,23 @@ describe('New streaming servers integration (VidCore, AutoEmbed, VSEmbed, VidSrc
     expect(url).toBe('https://embedwave.cc/embed/tv/1396/1/1')
     expect(buildStreamUrl(sampleTvShow, 'embedwave')).toBe('https://embedwave.cc/embed/tv/1396/1/1')
   })
+
+  it('extracts TMDB id from tmdb-prefixed ids and clamps season/episode >= 1 for EmbedWave', () => {
+    const tmdbPrefixedMovie: Movie = { ...sampleMovie, id: 'tmdb-movie-550', tmdbId: undefined }
+    expect(buildEmbedWaveUrl(tmdbPrefixedMovie)).toBe('https://embedwave.cc/embed/movie/550')
+
+    const tmdbPrefixedTv: Movie = {
+      ...sampleTvShow,
+      id: 'tmdb-tv-1396',
+      tmdbId: undefined,
+      tmdbType: undefined,
+      type: 'Movie',
+      streamSeason: 0,
+      streamEpisode: 0,
+    }
+    expect(buildEmbedWaveUrl(tmdbPrefixedTv)).toBe('https://embedwave.cc/embed/tv/1396/1/1')
+
+    const imdbOnly: Movie = { ...sampleMovie, id: 'tt0137523', tmdbId: undefined }
+    expect(buildEmbedWaveUrl(imdbOnly)).toBe('')
+  })
 })

@@ -12095,7 +12095,7 @@ export function WatchScreen({
               : 'no-referrer'
           }
           sandbox={
-            streamSandboxEnabled && activeProviderId !== 'bingeapi' && activeProviderId !== 'embedmaster' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'phub4'
+            streamSandboxEnabled && activeProviderId !== 'bingeapi' && activeProviderId !== 'embedmaster' && activeProviderId !== 'embedwave' && activeProviderId !== 'phubplay' && activeProviderId !== 'upload18' && activeProviderId !== 'eporner' && activeProviderId !== 'adultembed' && activeProviderId !== 'phub4'
               ? 'allow-forms allow-presentation allow-same-origin allow-scripts'
               : undefined
           }

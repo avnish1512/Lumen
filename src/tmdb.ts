@@ -780,19 +780,27 @@ export function buildVidSrcBuzzUrl(movie: Movie): string {
 }
 
 export function buildEmbedWaveUrl(movie: Movie): string {
-  const tmdbId = movie.tmdbId ?? (movie.id && !movie.id.startsWith('tt') && !isNaN(Number(movie.id)) ? Number(movie.id) : undefined)
+  const idMatch = movie.id?.match(/^(?:tmdb-(?:movie|tv)-|movie-|tv-)?(\d+)$/i)
+  const parsedFromId = idMatch ? Number(idMatch[1]) : undefined
+  const tmdbId =
+    movie.tmdbId ??
+    (parsedFromId && Number.isFinite(parsedFromId) && parsedFromId > 0
+      ? parsedFromId
+      : undefined)
   if (!tmdbId) {
     return ''
   }
 
-  if (
+  const isTv =
     movie.tmdbType === 'tv' ||
     movie.type === 'series' ||
     movie.type === 'Series' ||
-    typeof movie.streamSeason === 'number'
-  ) {
-    const season = movie.streamSeason ?? 1
-    const episode = movie.streamEpisode ?? 1
+    typeof movie.streamSeason === 'number' ||
+    /^(?:tmdb-)?tv-\d+$/i.test(movie.id || '')
+
+  if (isTv) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    const episode = Math.max(1, movie.streamEpisode ?? 1)
     return `https://embedwave.cc/embed/tv/${tmdbId}/${season}/${episode}`
   }
 
