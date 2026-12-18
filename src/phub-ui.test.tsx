@@ -701,4 +701,80 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
 
     unmount()
   })
+
+  it('loads distinct videos on Next page in Adult section instead of repeating Page 1 videos', async () => {
+    const page1Items = Array.from({ length: 24 }, (_, i) => ({
+      id: 70000 + i,
+      title: `Adult Page 1 Scene ${i + 1}`,
+      duration_seconds: 1200,
+      duration_formatted: '20:00',
+      poster: { local_url: `https://pornapi.sbs/wp-content/uploads/vl-posters/p1_${i}.jpg` },
+      has_4k: true,
+      views: 5000 - i,
+      tags: ['4K', 'Brunette'],
+    }))
+    const page2Items = Array.from({ length: 24 }, (_, i) => ({
+      id: 80000 + i,
+      title: `Adult Page 2 Scene ${i + 1}`,
+      duration_seconds: 1200,
+      duration_formatted: '20:00',
+      poster: { local_url: `https://pornapi.sbs/wp-content/uploads/vl-posters/p2_${i}.jpg` },
+      has_4k: true,
+      views: 3000 - i,
+      tags: ['4K', 'Blonde'],
+    }))
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL) => {
+        const url = String(input)
+        if (url.includes('/api/phub4') && url.includes('action=videos')) {
+          const parsedUrl = new URL(url, 'http://localhost')
+          const isPage2 = parsedUrl.searchParams.get('page') === '2'
+          return Promise.resolve({
+            ok: true,
+            headers: new Headers(),
+            json: () =>
+              Promise.resolve({
+                items: isPage2 ? page2Items : page1Items,
+                pagination: {
+                  page: isPage2 ? 2 : 1,
+                  per_page: 24,
+                  total: 48,
+                  total_pages: 2,
+                  has_prev: isPage2,
+                  has_next: !isPage2,
+                },
+              }),
+          })
+        }
+        return Promise.resolve({
+          ok: false,
+          headers: new Headers(),
+          json: () => Promise.resolve({}),
+        })
+      }),
+    )
+
+    const { container, unmount } = render(
+      <LordScreen
+        movies={[]}
+        rails={[]}
+        loading={false}
+        activeTab="phub4"
+        onPlay={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    )
+
+    expect((await screen.findAllByText('Adult Page 1 Scene 1')).length).toBeGreaterThan(0)
+    const nextBtn = screen.getByRole('button', { name: /Next/i })
+    fireEvent.click(nextBtn)
+
+    expect((await screen.findAllByText('Adult Page 2 Scene 1')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Adult Page 1 Scene 1')).not.toBeInTheDocument()
+    const page2Cards = Array.from(container.querySelectorAll('.yt-home-card'))
+    expect(page2Cards).toHaveLength(24)
+    unmount()
+  })
 })

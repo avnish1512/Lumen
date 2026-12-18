@@ -287,5 +287,13 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     expect(
       filterPhub4VideosLocally(INITIAL_PHUB4_VIDEOS, { query: 'no_such_adult_video_xyz' }),
     ).toEqual([])
+
+    // Page 2+ never mixes Page 1 fallback items into Page 2 results
+    expect(
+      normalizePhub4PageVideos(syntheticPool.slice(10, 14), {
+        fallbackPool: syntheticPool,
+        page: 2,
+      }).map((v) => v.id),
+    ).toEqual([9010, 9011, 9012, 9013])
   })
 })

@@ -422,18 +422,20 @@ export function getCachedPhub4Catalog(query: Phub4Query): Phub4CatalogResult | n
     (!query.page || query.page === 1)
 
   if (isDefault) {
+    const fallbackItems = normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS, {
+      targetCount: PHUB4_PAGE_SIZE,
+      fallbackPool: getPhub4FallbackPool(),
+      page: 1,
+    })
     return {
-      items: normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS, {
-        targetCount: PHUB4_PAGE_SIZE,
-        fallbackPool: getPhub4FallbackPool(),
-      }),
+      items: fallbackItems,
       pagination: {
         page: 1,
         per_page: PHUB4_PAGE_SIZE,
-        total: 164334,
-        total_pages: 6848,
+        total: fallbackItems.length,
+        total_pages: Math.max(1, Math.ceil(fallbackItems.length / PHUB4_PAGE_SIZE)),
         has_prev: false,
-        has_next: true,
+        has_next: fallbackItems.length > PHUB4_PAGE_SIZE,
       },
     }
   }
@@ -551,6 +553,7 @@ export function normalizePhub4PageVideos(
     tagSlug?: string
     has4kOnly?: boolean
     isSearch?: boolean
+    page?: number
     query?: string
     orderby?: 'views' | 'release_date' | 'duration'
   } = {},
@@ -567,7 +570,8 @@ export function normalizePhub4PageVideos(
     }
   }
 
-  if (options.isSearch) {
+  // Never mix page-1 fallback items into search results or page 2+ responses.
+  if (options.isSearch || (options.page ?? 1) > 1) {
     return deduped.slice(0, targetCount)
   }
 
@@ -715,10 +719,25 @@ export async function fetchPhub4Categories(): Promise<Phub4CategoryPill[]> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 2500)
   try {
-    const res = await fetch(
+    let res = await fetch(
       '/api/phub4?action=taxonomies&include=tags&orderby=count&order=desc&limit=18',
       { signal: controller.signal, headers: { Accept: 'application/json' } },
     )
+    if (
+      !res.ok &&
+      typeof window !== 'undefined' &&
+      window.location?.hostname &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      const directRes = await fetch(
+        'https://pornapi.sbs/wp-json/video-library/v1/taxonomies?include=tags&orderby=count&order=desc&limit=18',
+        { signal: controller.signal, headers: { Accept: 'application/json' } },
+      ).catch(() => null)
+      if (directRes && directRes.ok) {
+        res = directRes
+      }
+    }
     if (!res.ok) return DEFAULT_PHUB4_CATEGORIES
     const data = (await res.json()) as {
       tags?: { items?: Array<{ name: string; slug: string }> }

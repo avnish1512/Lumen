@@ -20834,11 +20834,12 @@ function LordPhub4Section({
     normalizePhub4PageVideos(initialData?.items || INITIAL_PHUB4_VIDEOS, {
       targetCount: PHUB4_PAGE_SIZE,
       fallbackPool: getPhub4FallbackPool(),
+      page,
     }),
   )
   const [loading, setLoading] = useState(!initialData && videos.length === 0)
   const [error, setError] = useState('')
-  const [totalPages, setTotalPages] = useState(initialData?.pagination?.total_pages || 100)
+  const [totalPages, setTotalPages] = useState(initialData?.pagination?.total_pages || 1)
 
   useEffect(() => {
     let active = true
@@ -20869,10 +20870,15 @@ function LordPhub4Section({
           tagSlug: effectiveTagSlug,
           has4kOnly: effectiveHas4k,
           isSearch,
+          page,
         }),
       )
-      setTotalPages(cached.pagination?.total_pages || 100)
+      setTotalPages(Math.max(1, cached.pagination?.total_pages || 1))
       setLoading(false)
+      setError('')
+    } else if (page > 1) {
+      setVideos([])
+      setLoading(true)
       setError('')
     } else if (isSearch || selectedCategory || only4k) {
       const localPreview = filterPhub4VideosLocally(mergedKnownPool, {
@@ -20903,14 +20909,14 @@ function LordPhub4Section({
         if (
           active &&
           Array.isArray(res.items) &&
-          (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k))
+          (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k) || page > 1)
         ) {
           for (const item of res.items) {
             if (item?.id) knownVideosRef.current.set(item.id, item)
           }
           const latestKnownPool = Array.from(knownVideosRef.current.values())
           const nextItems =
-            res.items.length === 0 && isSearch
+            res.items.length === 0 && (isSearch || page > 1)
               ? []
               : normalizePhub4PageVideos(res.items, {
                   targetCount: PHUB4_PAGE_SIZE,
@@ -20918,6 +20924,7 @@ function LordPhub4Section({
                   tagSlug: effectiveTagSlug,
                   has4kOnly: effectiveHas4k,
                   isSearch,
+                  page,
                 })
           setVideos((prev) => {
             if (
@@ -20928,20 +20935,26 @@ function LordPhub4Section({
             }
             return nextItems
           })
-          setTotalPages(res.pagination?.total_pages || 1)
+          setTotalPages(Math.max(1, res.pagination?.total_pages || 1))
           setError('')
         }
       } catch {
         if (active) {
           const latestKnownPool = Array.from(knownVideosRef.current.values())
-          const localFallback = filterPhub4VideosLocally(latestKnownPool, {
+          const filteredAll = filterPhub4VideosLocally(latestKnownPool, {
             query: searchQuery,
             tagSlug: effectiveTagSlug,
             has4kOnly: effectiveHas4k,
             orderby,
-          }).slice(0, PHUB4_PAGE_SIZE)
-          setVideos(localFallback)
-          setTotalPages(1)
+          })
+          const localTotalPages = Math.max(1, Math.ceil(filteredAll.length / PHUB4_PAGE_SIZE))
+          const safePage = Math.min(page, localTotalPages)
+          if (safePage !== page) {
+            setPage(safePage)
+          }
+          const startIdx = (safePage - 1) * PHUB4_PAGE_SIZE
+          setVideos(filteredAll.slice(startIdx, startIdx + PHUB4_PAGE_SIZE))
+          setTotalPages(localTotalPages)
           setError('')
         }
       } finally {
