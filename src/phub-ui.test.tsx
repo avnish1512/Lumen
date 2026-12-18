@@ -116,7 +116,8 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
       />,
     )
     expect(container.querySelector('.yt-phub-container')).toBeInTheDocument()
-    expect(container.querySelectorAll('.yt-home-card').length).toBeGreaterThan(0)
+    // 8 rows x 3 columns = 24 cards, matching the Porn section page density
+    expect(container.querySelectorAll('.yt-home-card').length).toBe(24)
     const phub4FetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(phub4FetchCalls.some((url) => url.includes('/api/phub4'))).toBe(true)
   })

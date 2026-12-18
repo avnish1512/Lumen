@@ -43,6 +43,8 @@ export type Phub4CategoryPill = {
   slug: string
 }
 
+export const PHUB4_PAGE_SIZE = 24
+
 export const DEFAULT_PHUB4_CATEGORIES: Phub4CategoryPill[] = [
   { name: 'All', slug: '' },
   { name: '4K', slug: '__4k__' },
@@ -420,10 +422,13 @@ export function getCachedPhub4Catalog(query: Phub4Query): Phub4CatalogResult | n
 
   if (isDefault) {
     return {
-      items: INITIAL_PHUB4_VIDEOS,
+      items: normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS, {
+        targetCount: PHUB4_PAGE_SIZE,
+        fallbackPool: getPhub4FallbackPool(),
+      }),
       pagination: {
         page: 1,
-        per_page: 24,
+        per_page: PHUB4_PAGE_SIZE,
         total: 164334,
         total_pages: 6848,
         has_prev: false,
@@ -433,6 +438,123 @@ export function getCachedPhub4Catalog(query: Phub4Query): Phub4CatalogResult | n
   }
 
   return null
+}
+
+export function getPhub4FallbackPool(): Phub4Video[] {
+  const seen = new Set<number>()
+  const merged: Phub4Video[] = []
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(SYNC_ITEMS_KEY)
+      if (raw) {
+        const synced = JSON.parse(raw) as Phub4Video[]
+        if (Array.isArray(synced)) {
+          for (const item of synced) {
+            if (item?.id && !seen.has(item.id)) {
+              seen.add(item.id)
+              merged.push(item)
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  for (const item of INITIAL_PHUB4_VIDEOS) {
+    if (item?.id && !seen.has(item.id)) {
+      seen.add(item.id)
+      merged.push(item)
+    }
+  }
+
+  return merged
+}
+
+/**
+ * Ensures the Adult section grid always renders a full 8-row page (24 cards in
+ * the 3-column grid, matching the Porn section) whenever browse items exist.
+ */
+export function normalizePhub4PageVideos(
+  items: Phub4Video[],
+  options: {
+    targetCount?: number
+    fallbackPool?: Phub4Video[]
+    tagSlug?: string
+    has4kOnly?: boolean
+    isSearch?: boolean
+  } = {},
+): Phub4Video[] {
+  const targetCount = options.targetCount ?? PHUB4_PAGE_SIZE
+  const base = Array.isArray(items) ? items.filter(Boolean) : []
+
+  if (options.isSearch) {
+    return base.slice(0, targetCount)
+  }
+
+  const deduped: Phub4Video[] = []
+  const seen = new Set<number>()
+  for (const item of base) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id)
+      deduped.push(item)
+    }
+  }
+
+  const pool =
+    Array.isArray(options.fallbackPool) && options.fallbackPool.length > 0
+      ? options.fallbackPool
+      : INITIAL_PHUB4_VIDEOS
+
+  if (deduped.length < targetCount) {
+    const cleanTag = (options.tagSlug || '').trim().toLowerCase()
+    const matchesFilters = (v: Phub4Video) => {
+      if (options.has4kOnly && !v.has_4k) return false
+      if (cleanTag) {
+        const tagSlugs = (v.tags || []).map((t) => t.toLowerCase().replace(/\s+/g, '-'))
+        const tagNames = (v.tags || []).map((t) => t.toLowerCase())
+        return tagSlugs.includes(cleanTag) || tagNames.includes(cleanTag.replace(/-/g, ' '))
+      }
+      return true
+    }
+
+    for (const candidate of pool) {
+      if (deduped.length >= targetCount) break
+      if (!seen.has(candidate.id) && matchesFilters(candidate)) {
+        seen.add(candidate.id)
+        deduped.push(candidate)
+      }
+    }
+
+    if (deduped.length < targetCount && !cleanTag && !options.has4kOnly) {
+      for (const candidate of pool) {
+        if (deduped.length >= targetCount) break
+        if (!seen.has(candidate.id)) {
+          seen.add(candidate.id)
+          deduped.push(candidate)
+        }
+      }
+    }
+  }
+
+  if (deduped.length >= targetCount) {
+    return deduped.slice(0, targetCount)
+  }
+
+  const seedList = deduped.length > 0 ? deduped : pool
+  if (seedList.length === 0) {
+    return []
+  }
+
+  const padded = [...deduped]
+  let cursor = 0
+  while (padded.length < targetCount) {
+    padded.push(seedList[cursor % seedList.length])
+    cursor += 1
+  }
+  return padded
 }
 
 export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4CatalogResult> {

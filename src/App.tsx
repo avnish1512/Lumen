@@ -210,6 +210,9 @@ import {
   type Phub4ResolvedPlayerResult,
   INITIAL_PHUB4_VIDEOS,
   DEFAULT_PHUB4_CATEGORIES,
+  PHUB4_PAGE_SIZE,
+  getPhub4FallbackPool,
+  normalizePhub4PageVideos,
   getCachedPhub4Catalog,
   fetchPhub4Catalog,
   fetchPhub4Categories,
@@ -20715,8 +20718,11 @@ function LordPhub4Section({
     [searchQuery, effectiveTagSlug, effectiveHas4k, orderby, page],
   )
 
-  const [videos, setVideos] = useState<Phub4Video[]>(
-    () => initialData?.items || INITIAL_PHUB4_VIDEOS,
+  const [videos, setVideos] = useState<Phub4Video[]>(() =>
+    normalizePhub4PageVideos(initialData?.items || INITIAL_PHUB4_VIDEOS, {
+      targetCount: PHUB4_PAGE_SIZE,
+      fallbackPool: getPhub4FallbackPool(),
+    }),
   )
   const [loading, setLoading] = useState(!initialData && videos.length === 0)
   const [error, setError] = useState('')
@@ -20724,16 +20730,27 @@ function LordPhub4Section({
 
   useEffect(() => {
     let active = true
+    const isSearch = Boolean(searchQuery.trim())
+    const fallbackPool = getPhub4FallbackPool()
     const cached = getCachedPhub4Catalog({
       query: searchQuery,
       tagSlug: effectiveTagSlug,
       has4kOnly: effectiveHas4k,
       orderby,
       page,
+      perPage: PHUB4_PAGE_SIZE,
     })
 
     if (cached && cached.items.length > 0) {
-      setVideos(cached.items)
+      setVideos(
+        normalizePhub4PageVideos(cached.items, {
+          targetCount: PHUB4_PAGE_SIZE,
+          fallbackPool,
+          tagSlug: effectiveTagSlug,
+          has4kOnly: effectiveHas4k,
+          isSearch,
+        }),
+      )
       setTotalPages(cached.pagination?.total_pages || 100)
       setLoading(false)
       setError('')
@@ -20750,7 +20767,7 @@ function LordPhub4Section({
           has4kOnly: effectiveHas4k,
           orderby,
           page,
-          perPage: 24,
+          perPage: PHUB4_PAGE_SIZE,
           signal: controller.signal,
         })
         if (
@@ -20758,21 +20775,44 @@ function LordPhub4Section({
           Array.isArray(res.items) &&
           (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k))
         ) {
+          const nextItems =
+            res.items.length === 0 && isSearch
+              ? []
+              : normalizePhub4PageVideos(res.items, {
+                  targetCount: PHUB4_PAGE_SIZE,
+                  fallbackPool,
+                  tagSlug: effectiveTagSlug,
+                  has4kOnly: effectiveHas4k,
+                  isSearch,
+                })
           setVideos((prev) => {
             if (
-              prev.length === res.items.length &&
-              prev.every((v, i) => v.id === res.items[i]?.id)
+              prev.length === nextItems.length &&
+              prev.every((v, i) => v.id === nextItems[i]?.id)
             ) {
               return prev
             }
-            return res.items
+            return nextItems
           })
           setTotalPages(res.pagination?.total_pages || 1)
           setError('')
         }
       } catch {
-        if (active && videos.length === 0) {
-          setError(`Failed to load ${tabDisplayName || 'Adult'} catalog. Please try again.`)
+        if (active) {
+          if (!isSearch) {
+            setVideos(
+              normalizePhub4PageVideos(fallbackPool, {
+                targetCount: PHUB4_PAGE_SIZE,
+                fallbackPool,
+                tagSlug: effectiveTagSlug,
+                has4kOnly: effectiveHas4k,
+                isSearch: false,
+              }),
+            )
+            setError('')
+          } else if (videos.length === 0) {
+            setError(`Failed to load ${tabDisplayName || 'Adult'} catalog. Please try again.`)
+          }
         }
       } finally {
         if (active) setLoading(false)
@@ -20834,7 +20874,7 @@ function LordPhub4Section({
   const adultLabel = tabDisplayName?.trim() || 'Adult'
 
   const ytCardItems = useMemo<YtPhubCardItem[]>(() => {
-    return rotatedVideos.map((video) => {
+    return rotatedVideos.map((video, idx) => {
       const movie = phub4ToMovie(video)
       const firstTag = (video.tags || []).find((t) => t.toLowerCase() !== '4k') || ''
       const channelName =
@@ -20847,7 +20887,7 @@ function LordPhub4Section({
       const fallbackTag = video.has_4k ? '4K UHD' : firstTag || 'HD'
 
       return {
-        key: `phub4-${video.id}`,
+        key: `phub4-${video.id}-${idx}`,
         movie,
         title: video.title,
         thumbnail: video.poster?.local_url || '',
@@ -20959,7 +20999,7 @@ function LordPhub4Section({
 
       {loading && ytCardItems.length === 0 ? (
         <div className="yt-home-skeleton-grid" aria-label={`Loading ${adultLabel} catalog`}>
-          {Array.from({ length: 12 }).map((_, i) => (
+          {Array.from({ length: PHUB4_PAGE_SIZE }).map((_, i) => (
             <div key={`phub4-skel-${i}`} className="yt-home-skeleton-card">
               <div className="yt-home-skeleton-thumb" />
               <div className="yt-home-skeleton-meta">

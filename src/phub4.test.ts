@@ -13,7 +13,12 @@ import {
   syncPhub4Incremental,
   verifyPhub4WebhookSignature,
 } from '../api/_lib/phub4-core'
-import { INITIAL_PHUB4_VIDEOS, phub4ToMovie } from './phub4-api'
+import {
+  INITIAL_PHUB4_VIDEOS,
+  PHUB4_PAGE_SIZE,
+  normalizePhub4PageVideos,
+  phub4ToMovie,
+} from './phub4-api'
 import { isHentaiMovie, isLordAdultMovie, isPhub4Movie, isPhubMovie, sanitizeMovieEmbed } from './App'
 import { normalizeMovie } from './omdb'
 import { buildStreamUrl } from './tmdb'
@@ -242,5 +247,39 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     expect(okWebhook.status).toBe(200)
     expect(getPhub4SyncSnapshot().lastDeliveryId).toBe('deliv_123')
     expect(getPhub4SyncSnapshot().totalVideos).toBe(164400)
+  })
+
+  it('keeps Lord Adult section populated at 24 cards (8 rows x 3 columns) across fallback and filtered pages', () => {
+    expect(PHUB4_PAGE_SIZE).toBe(24)
+
+    // Fallback catalog (10 unique items) expands to 24 cards for 8 full rows
+    const defaultPage = normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS)
+    expect(defaultPage).toHaveLength(24)
+
+    // Partial live responses also fill to 24 without duplicating when pool has more unique items
+    const partial = normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS.slice(0, 5), {
+      fallbackPool: INITIAL_PHUB4_VIDEOS,
+    })
+    expect(partial).toHaveLength(24)
+    expect(new Set(partial.slice(0, 10).map((v) => v.id)).size).toBe(10)
+
+    // Filtered 4K / category browse keeps matching filter items and fills to 24 cards
+    const filtered4k = normalizePhub4PageVideos([], {
+      has4kOnly: true,
+      fallbackPool: INITIAL_PHUB4_VIDEOS,
+    })
+    expect(filtered4k).toHaveLength(24)
+    expect(filtered4k.every((v) => Boolean(v.has_4k))).toBe(true)
+
+    // Explicit search queries preserve exact matches (including 0 results)
+    expect(
+      normalizePhub4PageVideos([], { isSearch: true, fallbackPool: INITIAL_PHUB4_VIDEOS }),
+    ).toEqual([])
+    expect(
+      normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS.slice(0, 3), {
+        isSearch: true,
+        fallbackPool: INITIAL_PHUB4_VIDEOS,
+      }),
+    ).toHaveLength(3)
   })
 })
