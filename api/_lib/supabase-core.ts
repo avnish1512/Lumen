@@ -1,3 +1,12 @@
+import {
+  buildWatchHistoryEntryKey,
+  normalizeAccountEmail,
+  normalizeContentId,
+  normalizeContentType,
+  normalizeOptionalProfileName,
+  normalizeProfileName,
+} from './watch-history-shared.js'
+
 export type StoredProfile = {
   name: string
   avatarColor: string
@@ -108,7 +117,7 @@ export async function saveAccountProfiles(
 //   --   for all using (auth.uid()::text = user_id or auth.jwt()->>'email' = user_id);
 
 export type WatchProgressRecord = {
-  id: string
+  id?: string
   user_id: string
   profile_name?: string
   content_id: string
@@ -119,12 +128,25 @@ export type WatchProgressRecord = {
   duration_seconds: number
   updated_at: string
   completed: boolean
+  revive?: boolean
+  deleted_at?: string | null
   movie?: Record<string, unknown>
 }
 
+export {
+  normalizeAccountEmail,
+  normalizeOptionalProfileName,
+  normalizeProfileName,
+  normalizeContentId,
+  normalizeContentType,
+  buildWatchHistoryEntryKey,
+}
+
 /**
- * Builds the unique constraint key for a user's movie or episode progress.
- * Guarantees exactly one record per movie or episode per user.
+ * Server-only canonical DB key builder:
+ *   - Movie / show-level: `{email}::{profile}::{content_id}`
+ *   - Episode:            `{email}::{profile}::{content_id}::s{S}e{E}`
+ * Strips `^(movie|tv)-` so `movie-550` and `550` map to the same row.
  */
 export function buildWatchRecordKey(
   userId: string,
@@ -133,10 +155,10 @@ export function buildWatchRecordKey(
   episodeNumber?: number | null,
   profileName?: string | null,
 ): string {
-  const normUser = userId.trim().toLowerCase()
-  const normContent = contentId.trim()
-  const normProfile = profileName?.trim().toLowerCase() || ''
-  const prefix = normProfile ? `${normUser}::${normProfile}` : normUser
+  const normUser = normalizeAccountEmail(userId)
+  const normContent = normalizeContentId(contentId)
+  const normProfile = normalizeProfileName(profileName)
+  const prefix = `${normUser}::${normProfile}`
   if (seasonNumber != null && episodeNumber != null) {
     return `${prefix}::${normContent}::s${seasonNumber}e${episodeNumber}`
   }
@@ -149,9 +171,15 @@ export async function fetchWatchHistory(
 ): Promise<Record<string, unknown> | null> {
   const url = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(
     key,
-  )}&select=data`
+  )}&deleted_at=is.null&select=data`
 
-  const response = await fetch(url, { headers: restHeaders(config) })
+  let response = await fetch(url, { headers: restHeaders(config) })
+  if (response.status === 400) {
+    const legacyUrl = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(
+      key,
+    )}&select=data`
+    response = await fetch(legacyUrl, { headers: restHeaders(config) })
+  }
   if (!response.ok) {
     throw new Error(`Supabase watch-history read failed (${response.status}).`)
   }
@@ -163,130 +191,52 @@ export async function fetchWatchHistory(
   return rows[0].data && typeof rows[0].data === 'object' ? rows[0].data : {}
 }
 
-export async function saveWatchHistory(
-  config: SupabaseConfig,
-  key: string,
-  data: Record<string, unknown>,
-): Promise<void> {
-  // If history dictionary is empty, remove the row completely so zero trace stays in DB.
-  if (!data || Object.keys(data).length === 0) {
-    const deleteUrl = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(key)}`
-    await fetch(deleteUrl, {
-      method: 'DELETE',
-      headers: restHeaders(config),
-    }).catch(() => {})
-    return
-  }
-
-  const keyParts = key.split('::')
-  const accountEmail = (keyParts[0] || '').trim().toLowerCase()
-  const profileName =
-    keyParts.length >= 3 && keyParts[1] !== 'continue_watching'
-      ? keyParts[1].trim().toLowerCase()
-      : 'default'
-
-  const url = `${config.url}/rest/v1/account_watch_history?on_conflict=key`
-  const nowIso = new Date().toISOString()
-
-  const structuredRow = {
-    key,
-    account_email: accountEmail,
-    profile_name: profileName,
-    content_id: '__composite__',
-    data,
-    updated_at: nowIso,
-  }
-
-  let response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      ...restHeaders(config),
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify([structuredRow]),
-  })
-
-  // Fallback for un-migrated tables that only have (key, data, updated_at)
-  if (response.status === 400) {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        ...restHeaders(config),
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify([{ key, data, updated_at: nowIso }]),
-    })
-  }
-
-  if (!response.ok) {
-    throw new Error(`Supabase watch-history write failed (${response.status}).`)
-  }
-}
-
-export async function updateMovieProgress(
-  config: SupabaseConfig,
-  key: string,
-  movieId: string,
-  movieData: Record<string, unknown>,
-): Promise<void> {
-  // Fast path: Atomic Postgres RPC (merges single movie into jsonb history)
-  try {
-    const url = `${config.url}/rest/v1/rpc/update_movie_progress`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: restHeaders(config),
-      body: JSON.stringify({
-        p_key: key,
-        p_movie_id: movieId,
-        p_movie_data: movieData,
-      }),
-    })
-    if (response.ok) {
-      return
-    }
-  } catch {
-    // Fallback below if RPC fails
-  }
-
-  // Fallback: Read full history, merge, and save
-  const current = (await fetchWatchHistory(config, key)) ?? {}
-  current[movieId] = movieData
-  await saveWatchHistory(config, key, current)
-}
-
 /**
- * Fetch all watch progress records for an authenticated user.
- * Discovers both itemized per-movie/episode records and legacy composite rows.
+ * Fetch active watch progress records for an authenticated account + profile.
+ * Excludes tombstoned rows (`deleted_at IS NOT NULL`), normalizes IDs (`^(movie|tv)-`),
+ * keeps distinct episodes separate (`1399::s1e2` vs `1399::s1e3`), and merges any
+ * still-unmigrated legacy composite maps in memory on read without ever writing
+ * new composite rows.
  */
 export async function fetchUserWatchProgress(
   config: SupabaseConfig,
   userId: string,
   profileName?: string | null,
 ): Promise<{ records: WatchProgressRecord[]; history: Record<string, unknown> }> {
-  const normUser = userId.trim().toLowerCase()
-  const normProfile = profileName?.trim().toLowerCase() || ''
-  // Match all profile formats stored over time in a single PostgREST query:
-  // 1) 2-segment profile composite row: `email::profile`
-  // 2) 3+/4-segment itemized or `continue_watching` rows: `email::profile::*`
-  // 3) Structured columns (`account_email`, `profile_name`), case-insensitively
-  const orClause = normProfile
-    ? `or=(key.ilike.${encodeURIComponent(`${normUser}::${normProfile}`)},key.ilike.${encodeURIComponent(
-        `${normUser}::${normProfile}::*`,
-      )},and(account_email.ilike.${encodeURIComponent(normUser)},profile_name.ilike.${encodeURIComponent(
-        normProfile,
-      )}))`
-    : `or=(key.ilike.${encodeURIComponent(normUser)},key.ilike.${encodeURIComponent(
-        `${normUser}::*`,
-      )},account_email.ilike.${encodeURIComponent(normUser)})`
-  const url = `${config.url}/rest/v1/account_watch_history?${orClause}&select=key,data,updated_at`
+  const normUser = normalizeAccountEmail(userId)
+  const normProfile = normalizeProfileName(profileName)
+  const orClause =
+    `or=(key.ilike.${encodeURIComponent(`${normUser}::${normProfile}`)},key.ilike.${encodeURIComponent(
+      `${normUser}::${normProfile}::*`,
+    )},and(account_email.ilike.${encodeURIComponent(normUser)},profile_name.ilike.${encodeURIComponent(
+      normProfile,
+    )}))`
 
-  const response = await fetch(url, { headers: restHeaders(config) })
+  const activeUrl = `${config.url}/rest/v1/account_watch_history?${orClause}&deleted_at=is.null&select=key,account_email,profile_name,content_id,content_type,season_number,episode_number,progress_seconds,duration_seconds,completed,data,updated_at,deleted_at&order=updated_at.desc`
+
+  let response = await fetch(activeUrl, { headers: restHeaders(config) })
+  // Rollout compatibility: if SQL migration hasn't added `deleted_at` or structured
+  // columns yet (`400` / PostgreSQL 42703), fall back cleanly to (key, data, updated_at).
+  if (response.status === 400) {
+    const legacyUrl = `${config.url}/rest/v1/account_watch_history?${orClause}&select=key,data,updated_at&order=updated_at.desc`
+    response = await fetch(legacyUrl, { headers: restHeaders(config) })
+  }
   if (!response.ok) {
     throw new Error(`Supabase watch progress read failed (${response.status}).`)
   }
 
   const rows = (await response.json()) as Array<{
     key: string
+    account_email?: string
+    profile_name?: string
+    content_id?: string
+    content_type?: string
+    season_number?: number | null
+    episode_number?: number | null
+    progress_seconds?: number
+    duration_seconds?: number
+    completed?: boolean
+    deleted_at?: string | null
     data?: Record<string, unknown>
     updated_at?: string
   }>
@@ -300,44 +250,102 @@ export async function fetchUserWatchProgress(
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim()
-  const stripPrefix = (id: unknown) => String(id ?? '').trim().replace(/^(movie|tv)-/, '')
-  const extractMeta = (movieObj: Record<string, unknown> | undefined, contentId: string) => {
+  const extractMeta = (
+    movieObj: Record<string, unknown> | undefined,
+    contentId: string,
+    seasonNumber: number | null,
+    episodeNumber: number | null,
+  ) => {
     const m = movieObj ?? {}
     const id = String(m.id ?? contentId).trim()
-    const strippedId = stripPrefix(id || contentId)
-    const tmdbId = m.tmdbId != null && String(m.tmdbId).trim() ? String(m.tmdbId).trim() : (/^\d+$/.test(strippedId) ? strippedId : '')
-    const imdbId = m.imdbId != null && String(m.imdbId).trim() ? String(m.imdbId).trim() : (id.startsWith('tt') ? id : '')
+    const strippedId = normalizeContentId(contentId || id)
+    const tmdbId =
+      m.tmdbId != null && String(m.tmdbId).trim()
+        ? String(m.tmdbId).trim()
+        : /^\d+$/.test(strippedId)
+          ? strippedId
+          : ''
+    const imdbId =
+      m.imdbId != null && String(m.imdbId).trim()
+        ? String(m.imdbId).trim()
+        : id.startsWith('tt')
+          ? id
+          : ''
     const isTv = m.tmdbType === 'tv' || m.type === 'series' || m.type === 'Series'
     const isAdult = Boolean(
-      m.isHentaiOcean || m.isPhub || m.isPhub1 || m.isPhub2 || m.isPhub3 || m.isPhub4 ||
-      m.isJav || m.isAdultEmbed || id.startsWith('phub') || id.startsWith('jav-') ||
-      id.startsWith('hentai') || id.startsWith('adultembed-')
+      m.isHentaiOcean ||
+        m.isPhub ||
+        m.isPhub1 ||
+        m.isPhub2 ||
+        m.isPhub3 ||
+        m.isPhub4 ||
+        m.isJav ||
+        m.isAdultEmbed ||
+        id.startsWith('phub') ||
+        id.startsWith('jav-') ||
+        id.startsWith('hentai') ||
+        id.startsWith('adultembed-'),
     )
     const title = normText(m.title)
     const year = String(m.year ?? '').trim()
-    return { id, strippedId, tmdbId, imdbId, isTv, isAdult, title, year }
+    return {
+      id,
+      strippedId,
+      tmdbId,
+      imdbId,
+      isTv,
+      isAdult,
+      title,
+      year,
+      seasonNumber: seasonNumber ?? null,
+      episodeNumber: episodeNumber ?? null,
+    }
   }
-  const sameContent = (
-    a: { id: string; strippedId: string; tmdbId: string; imdbId: string; isTv: boolean; isAdult: boolean; title: string; year: string },
-    b: { id: string; strippedId: string; tmdbId: string; imdbId: string; isTv: boolean; isAdult: boolean; title: string; year: string },
+  const sameContentAndEpisode = (
+    a: ReturnType<typeof extractMeta>,
+    b: ReturnType<typeof extractMeta>,
   ) => {
     if (a.isAdult !== b.isAdult) return false
-    if (a.id && b.id && a.id === b.id) return true
-    if (a.strippedId && b.strippedId && a.strippedId === b.strippedId && a.isTv === b.isTv) return true
-    if (a.tmdbId && b.tmdbId && a.tmdbId === b.tmdbId && a.isTv === b.isTv) return true
+    if (a.seasonNumber !== b.seasonNumber || a.episodeNumber !== b.episodeNumber) {
+      return false
+    }
+    if (a.strippedId && b.strippedId && a.strippedId === b.strippedId && a.isTv === b.isTv) {
+      return true
+    }
+    if (a.tmdbId && b.tmdbId && a.tmdbId === b.tmdbId && a.isTv === b.isTv) {
+      return true
+    }
     if (a.imdbId && b.imdbId && a.imdbId === b.imdbId) return true
-    if (a.title && b.title && a.title === b.title && a.isTv === b.isTv && (!a.year || !b.year || a.year === b.year)) return true
+    if (
+      a.title &&
+      b.title &&
+      a.title === b.title &&
+      a.isTv === b.isTv &&
+      (!a.year || !b.year || a.year === b.year)
+    ) {
+      return true
+    }
     return false
   }
-  const findMatchingContentId = (
+  const findMatchingEntryKey = (
     candidateMovie: Record<string, unknown> | undefined,
     candidateId: string,
+    seasonNumber: number | null,
+    episodeNumber: number | null,
   ): string | null => {
-    if (historyMap[candidateId]) return candidateId
-    const candMeta = extractMeta(candidateMovie, candidateId)
+    const directKey = buildWatchHistoryEntryKey(candidateId, seasonNumber, episodeNumber)
+    if (historyMap[directKey]) return directKey
+    const candMeta = extractMeta(candidateMovie, candidateId, seasonNumber, episodeNumber)
     for (const [existingKey, existingItem] of Object.entries(historyMap)) {
-      const existingMovie = ((existingItem as any)?.movie ?? existingItem) as Record<string, unknown> | undefined
-      if (sameContent(extractMeta(existingMovie, existingKey), candMeta)) {
+      const existingObj = existingItem as Record<string, any> | undefined
+      const existingMovie = (existingObj?.movie ?? existingObj) as Record<string, unknown> | undefined
+      const existingMeta = extractMeta(
+        existingMovie,
+        String(existingObj?.movie?.id ?? existingKey.split('::')[0]),
+        existingObj?.seasonNumber ?? null,
+        existingObj?.episodeNumber ?? null,
+      )
+      if (sameContentAndEpisode(existingMeta, candMeta)) {
         return existingKey
       }
     }
@@ -345,75 +353,160 @@ export async function fetchUserWatchProgress(
   }
 
   for (const row of rows) {
+    if (row.deleted_at) continue
     const data = row.data
     if (!data || typeof data !== 'object') continue
 
-    // Strict profile isolation: never allow rows belonging to another profile
-    // into the requested profile's Continue Watching rail. Supports both:
-    // - 3+/4-segment keys: email::profile::contentId(::s#e#)
-    // - 2-segment composite keys: email::profile
-    if (normProfile) {
-      const rowKeyParts = String(row.key || '').toLowerCase().split('::')
-      const keyUser = rowKeyParts[0] || ''
-      if (keyUser && keyUser !== normUser) {
-        continue
-      }
-      const keyProfile =
-        rowKeyParts.length >= 2 && rowKeyParts[1] !== 'continue_watching' ? rowKeyParts[1] : ''
-      const dataProfile =
-        typeof data.profile_name === 'string' ? data.profile_name.trim().toLowerCase() : ''
-      if (keyProfile && keyProfile !== normProfile) {
-        continue
-      }
-      if (dataProfile && dataProfile !== normProfile) {
-        continue
-      }
-      if (!keyProfile && !dataProfile) {
-        continue
-      }
+    // Strict profile isolation
+    const rowKeyParts = String(row.key || '').toLowerCase().split('::')
+    const keyUser = (row.account_email || rowKeyParts[0] || '').trim().toLowerCase()
+    if (keyUser && keyUser !== normUser) {
+      continue
+    }
+    const keyProfile =
+      rowKeyParts.length >= 2 && rowKeyParts[1] !== 'continue_watching' ? rowKeyParts[1] : ''
+    const colProfile = typeof row.profile_name === 'string' ? row.profile_name.trim().toLowerCase() : ''
+    const dataProfile =
+      typeof data.profile_name === 'string' ? data.profile_name.trim().toLowerCase() : ''
+    const effectiveRowProfile =
+      colProfile && colProfile !== 'default'
+        ? colProfile
+        : dataProfile || keyProfile || colProfile || 'default'
+
+    if (effectiveRowProfile !== normProfile) {
+      continue
     }
 
-    // Case 1: Individual record
-    if (typeof data.content_id === 'string' && typeof data.user_id === 'string') {
-      const rec = data as unknown as WatchProgressRecord
-      const contentId = rec.content_id
-      const progressPercent =
-        rec.duration_seconds > 0
-          ? Math.min(100, Math.round((rec.progress_seconds / rec.duration_seconds) * 100))
-          : 0
-      const updatedAtMs = new Date(rec.updated_at || row.updated_at || Date.now()).getTime()
-      const existingKey = findMatchingContentId(rec.movie, contentId)
-      const existingEntry = existingKey ? (historyMap[existingKey] as Record<string, any> | undefined) : undefined
+    // Case 1: Itemized progress row
+    const rawCid =
+      (typeof row.content_id === 'string' && row.content_id && row.content_id !== '__composite__'
+        ? row.content_id
+        : undefined) ??
+      (typeof data.content_id === 'string' ? data.content_id : undefined)
 
-      if (!existingEntry || updatedAtMs > (existingEntry.updatedAt ?? 0) || (updatedAtMs === (existingEntry.updatedAt ?? 0) && rec.progress_seconds > (existingEntry.progressSeconds ?? 0))) {
-        if (existingKey && existingKey !== contentId) {
-          delete historyMap[existingKey]
-          const prevRecIdx = records.findIndex((r) => r.content_id === existingKey)
+    if (rawCid && (typeof data.user_id === 'string' || row.account_email)) {
+      const movieObj = (data.movie && typeof data.movie === 'object' ? data.movie : {}) as Record<
+        string,
+        unknown
+      >
+      const contentId = normalizeContentId(rawCid)
+      if (!contentId || contentId === '__composite__') continue
+      const seasonNumber =
+        typeof row.season_number === 'number'
+          ? row.season_number
+          : typeof data.season_number === 'number'
+            ? data.season_number
+            : typeof movieObj.streamSeason === 'number'
+              ? movieObj.streamSeason
+              : null
+      const episodeNumber =
+        typeof row.episode_number === 'number'
+          ? row.episode_number
+          : typeof data.episode_number === 'number'
+            ? data.episode_number
+            : typeof movieObj.streamEpisode === 'number'
+              ? movieObj.streamEpisode
+              : null
+      const durationSec =
+        typeof row.duration_seconds === 'number' && row.duration_seconds > 0
+          ? row.duration_seconds
+          : typeof data.duration_seconds === 'number' && data.duration_seconds > 0
+            ? data.duration_seconds
+            : 7200
+      const progressSec =
+        typeof row.progress_seconds === 'number'
+          ? row.progress_seconds
+          : typeof data.progress_seconds === 'number'
+            ? data.progress_seconds
+            : 0
+      const completed = Boolean(row.completed ?? data.completed ?? (durationSec > 0 && progressSec >= 0.95 * durationSec))
+      const updatedAtIso = String(data.updated_at || row.updated_at || new Date().toISOString())
+      const updatedAtMs = new Date(updatedAtIso).getTime()
+      const progressPercent =
+        durationSec > 0 ? Math.min(100, Math.round((progressSec / durationSec) * 100)) : 0
+
+      const normalizedRec: WatchProgressRecord = {
+        id: buildWatchRecordKey(normUser, contentId, seasonNumber, episodeNumber, normProfile),
+        user_id: normUser,
+        profile_name: normProfile,
+        content_id: contentId,
+        content_type: normalizeContentType(
+          String(row.content_type || data.content_type || ''),
+          movieObj as { tmdbType?: string; type?: string },
+        ),
+        season_number: seasonNumber,
+        episode_number: episodeNumber,
+        progress_seconds: progressSec,
+        duration_seconds: durationSec,
+        updated_at: updatedAtIso,
+        completed,
+        movie: {
+          ...movieObj,
+          id: movieObj.id ?? contentId,
+        },
+      }
+
+      const entryKey = buildWatchHistoryEntryKey(contentId, seasonNumber, episodeNumber)
+      const matchedKey = findMatchingEntryKey(
+        normalizedRec.movie,
+        contentId,
+        seasonNumber,
+        episodeNumber,
+      )
+      const existingEntry = matchedKey ? (historyMap[matchedKey] as Record<string, any>) : undefined
+
+      if (
+        !existingEntry ||
+        updatedAtMs > (existingEntry.updatedAt ?? 0) ||
+        (updatedAtMs === (existingEntry.updatedAt ?? 0) &&
+          progressSec > (existingEntry.progressSeconds ?? 0))
+      ) {
+        if (matchedKey) {
+          delete historyMap[matchedKey]
+          const prevRecIdx = records.findIndex(
+            (r) =>
+              buildWatchHistoryEntryKey(r.content_id, r.season_number, r.episode_number) ===
+              matchedKey,
+          )
           if (prevRecIdx !== -1) records.splice(prevRecIdx, 1)
         }
-        records.push(rec)
-        historyMap[contentId] = {
-          movie: rec.movie ?? { id: contentId },
+        records.push(normalizedRec)
+        historyMap[entryKey] = {
+          movie: {
+            ...(normalizedRec.movie ?? { id: contentId }),
+            progress: progressPercent,
+            progressSeconds: progressSec,
+            durationSeconds: durationSec,
+            ...(seasonNumber != null ? { streamSeason: seasonNumber } : {}),
+            ...(episodeNumber != null ? { streamEpisode: episodeNumber } : {}),
+            completed,
+          },
           progress: progressPercent,
-          progressSeconds: rec.progress_seconds,
-          durationSeconds: rec.duration_seconds,
-          seasonNumber: rec.season_number,
-          episodeNumber: rec.episode_number,
-          completed: rec.completed,
+          progressSeconds: progressSec,
+          durationSeconds: durationSec,
+          seasonNumber,
+          episodeNumber,
+          completed,
           updatedAt: updatedAtMs,
+          recordId: normalizedRec.id,
+          userId: normUser,
         }
       }
       continue
     }
 
-    // Case 2: Legacy composite dictionary of movies
+    // Case 2: Unmigrated legacy composite dictionary of items (read-only compatibility)
     for (const [keyId, item] of Object.entries(data)) {
       if (!item || typeof item !== 'object') continue
       const obj = item as Record<string, unknown>
-      const movie = (obj.movie && typeof obj.movie === 'object' ? obj.movie : obj) as Record<string, unknown>
+      const movie = (obj.movie && typeof obj.movie === 'object' ? obj.movie : obj) as Record<
+        string,
+        unknown
+      >
       const progress = typeof obj.progress === 'number' ? obj.progress : 0
       const updatedAtMs = typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now()
-      const contentId = String(movie.id ?? keyId)
+      const contentId = normalizeContentId(String(movie.tmdbId ?? movie.id ?? keyId))
+      if (!contentId || contentId === '__composite__') continue
       const season = typeof movie.streamSeason === 'number' ? movie.streamSeason : null
       const episode = typeof movie.streamEpisode === 'number' ? movie.streamEpisode : null
       const durationSec = typeof obj.durationSeconds === 'number' ? obj.durationSeconds : 7200
@@ -423,11 +516,14 @@ export async function fetchUserWatchProgress(
           : Math.round((progress / 100) * durationSec)
 
       const rec: WatchProgressRecord = {
-        id: buildWatchRecordKey(normUser, contentId, season, episode, normProfile || null),
+        id: buildWatchRecordKey(normUser, contentId, season, episode, normProfile),
         user_id: normUser,
-        ...(normProfile ? { profile_name: normProfile } : {}),
+        profile_name: normProfile,
         content_id: contentId,
-        content_type: movie.tmdbType === 'tv' || movie.type === 'series' ? 'tv' : 'movie',
+        content_type: normalizeContentType(
+          undefined,
+          movie as { tmdbType?: string; type?: string },
+        ),
         season_number: season,
         episode_number: episode,
         progress_seconds: progressSec,
@@ -437,19 +533,31 @@ export async function fetchUserWatchProgress(
         movie,
       }
 
-      // Only add if not already populated by a higher-fidelity itemized or newer matching record
-      const existingKey = findMatchingContentId(movie, contentId)
-      const existingEntry = existingKey ? (historyMap[existingKey] as Record<string, any> | undefined) : undefined
+      const entryKey = buildWatchHistoryEntryKey(contentId, season, episode)
+      const matchedKey = findMatchingEntryKey(movie, contentId, season, episode)
+      const existingEntry = matchedKey ? (historyMap[matchedKey] as Record<string, any>) : undefined
       if (!existingEntry || updatedAtMs > (existingEntry.updatedAt ?? 0)) {
-        if (existingKey && existingKey !== contentId) {
-          delete historyMap[existingKey]
-          const prevRecIdx = records.findIndex((r) => r.content_id === existingKey)
+        if (matchedKey) {
+          delete historyMap[matchedKey]
+          const prevRecIdx = records.findIndex(
+            (r) =>
+              buildWatchHistoryEntryKey(r.content_id, r.season_number, r.episode_number) ===
+              matchedKey,
+          )
           if (prevRecIdx !== -1) records.splice(prevRecIdx, 1)
         }
         records.push(rec)
-        historyMap[contentId] = {
+        historyMap[entryKey] = {
           ...obj,
-          movie,
+          movie: {
+            ...movie,
+            progress,
+            progressSeconds: progressSec,
+            durationSeconds: durationSec,
+            ...(season != null ? { streamSeason: season } : {}),
+            ...(episode != null ? { streamEpisode: episode } : {}),
+            completed: rec.completed,
+          },
           progress,
           progressSeconds: progressSec,
           durationSeconds: durationSec,
@@ -457,58 +565,151 @@ export async function fetchUserWatchProgress(
           episodeNumber: episode,
           completed: rec.completed,
           updatedAt: updatedAtMs,
+          recordId: rec.id,
+          userId: normUser,
         }
       }
     }
   }
 
-  // Never leak another profile's or legacy cross-profile history when a
-  // specific profile is queried: every profile must remain strictly isolated.
   return { records, history: historyMap }
 }
 
+function isMissingMigratedRpcOrColumn(status: number, bodyText: string): boolean {
+  return (
+    status === 404 ||
+    (status === 400 && (bodyText.includes('PGRST202') || bodyText.includes('42703') || bodyText.includes('does not exist')))
+  )
+}
+
 /**
- * Saves or updates a user's watch progress with conflict resolution.
- * If server already has a newer updated_at timestamp, the older incoming
- * update is discarded to prevent stale writes.
+ * Saves or updates a user's watch progress atomically via `upsert_profile_watch_progress`
+ * with tombstone & `p_revive` enforcement:
+ *   - Background / offline progress (`revive !== true`) NEVER changes a tombstoned row.
+ *   - Explicit UI playback start (`revive === true`) clears `deleted_at`.
  */
 export async function saveUserWatchRecord(
   config: SupabaseConfig,
   userId: string,
   record: WatchProgressRecord,
   profileName?: string | null,
-): Promise<{ ok: boolean; conflictSkipped?: boolean }> {
-  const normUser = userId.trim().toLowerCase()
-  const normProfile = (record.profile_name || profileName || '').trim().toLowerCase()
+): Promise<{ ok: boolean; conflictSkipped?: boolean; tombstoneSkipped?: boolean }> {
+  const normUser = normalizeAccountEmail(userId)
+  const normProfile = normalizeProfileName(record.profile_name || profileName)
+  const normContentId = normalizeContentId(
+    record.content_id,
+    (record.movie as any)?.tmdbId,
+  )
+  if (!normUser || !normContentId) {
+    return { ok: false }
+  }
+
+  const contentType = normalizeContentType(
+    record.content_type,
+    record.movie as { tmdbType?: string; type?: string },
+  )
+  const seasonNumber = record.season_number ?? null
+  const episodeNumber = record.episode_number ?? null
+  const revive = Boolean(record.revive)
   const key = buildWatchRecordKey(
     normUser,
-    record.content_id,
-    record.season_number,
-    record.episode_number,
-    normProfile || null,
+    normContentId,
+    seasonNumber,
+    episodeNumber,
+    normProfile,
   )
-
   const incomingDate = new Date(record.updated_at || Date.now()).getTime()
+  const nowIso = new Date().toISOString()
+  const payloadRecord: WatchProgressRecord = {
+    ...record,
+    id: key,
+    user_id: normUser,
+    profile_name: normProfile,
+    content_id: normContentId,
+    content_type: contentType,
+    season_number: seasonNumber,
+    episode_number: episodeNumber,
+    updated_at: new Date(incomingDate).toISOString(),
+  }
 
-  // Conflict resolution check: ensure incoming is newer than existing record
+  // Primary path: atomic Postgres RPC enforcing deleted_at + p_revive + canonical key
+  try {
+    const rpcUrl = `${config.url}/rest/v1/rpc/upsert_profile_watch_progress`
+    const rpcResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: restHeaders(config),
+      body: JSON.stringify({
+        p_account_email: normUser,
+        p_profile_name: normProfile,
+        p_content_id: normContentId,
+        p_content_type: contentType,
+        p_season_number: seasonNumber,
+        p_episode_number: episodeNumber,
+        p_progress_seconds: record.progress_seconds ?? 0,
+        p_duration_seconds: record.duration_seconds ?? 0,
+        p_completed: Boolean(record.completed),
+        p_data: payloadRecord,
+        p_revive: revive,
+      }),
+    })
+
+    if (rpcResponse.ok) {
+      const rpcRow = (await rpcResponse.json().catch(() => null)) as
+        | { deleted_at?: string | null }
+        | null
+      if (rpcRow && rpcRow.deleted_at && !revive) {
+        return { ok: true, tombstoneSkipped: true }
+      }
+      return { ok: true }
+    }
+
+    const detail = await rpcResponse.text().catch(() => '')
+    if (!isMissingMigratedRpcOrColumn(rpcResponse.status, detail)) {
+      throw new Error(`Supabase watch progress write failed (${rpcResponse.status}). ${detail}`.trim())
+    }
+  } catch (err) {
+    // Re-throw real failures; fall through ONLY if migrated RPC signature does not exist yet
+    if (err instanceof Error && err.message.startsWith('Supabase watch progress write failed')) {
+      throw err
+    }
+  }
+
+  // Table REST fallback (before SQL migration is applied or in mocked table tests)
+  let supportsDeletedAt = true
   try {
     const existingUrl = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(
       key,
-    )}&select=data,updated_at`
-    const res = await fetch(existingUrl, { headers: restHeaders(config) })
+    )}&select=data,updated_at,deleted_at`
+    let res = await fetch(existingUrl, { headers: restHeaders(config) })
+    if (res.status === 400) {
+      supportsDeletedAt = false
+      const legacyExistingUrl = `${config.url}/rest/v1/account_watch_history?key=eq.${encodeURIComponent(
+        key,
+      )}&select=data,updated_at`
+      res = await fetch(legacyExistingUrl, { headers: restHeaders(config) })
+    }
     if (res.ok) {
-      const rows = (await res.json()) as Array<{ data?: Record<string, unknown>; updated_at?: string }>
-      if (rows.length > 0 && rows[0].data) {
-        const existingData = rows[0].data
-        const existingTimestamp = existingData.updated_at
-          ? new Date(String(existingData.updated_at)).getTime()
-          : rows[0].updated_at
-            ? new Date(rows[0].updated_at).getTime()
-            : 0
+      const rows = (await res.json()) as Array<{
+        data?: Record<string, unknown>
+        updated_at?: string
+        deleted_at?: string | null
+      }>
+      if (rows.length > 0) {
+        const existingRow = rows[0]
+        if (existingRow.deleted_at && !revive) {
+          return { ok: true, tombstoneSkipped: true }
+        }
+        if (existingRow.data && !revive) {
+          const existingData = existingRow.data
+          const existingTimestamp = existingData.updated_at
+            ? new Date(String(existingData.updated_at)).getTime()
+            : existingRow.updated_at
+              ? new Date(existingRow.updated_at).getTime()
+              : 0
 
-        if (existingTimestamp > incomingDate) {
-          // Server has newer progress; discard stale update
-          return { ok: true, conflictSkipped: true }
+          if (existingTimestamp > incomingDate) {
+            return { ok: true, conflictSkipped: true }
+          }
         }
       }
     }
@@ -516,29 +717,23 @@ export async function saveUserWatchRecord(
     // Proceed to save on lookup failure
   }
 
-  const effectiveProfile = normProfile || 'default'
-  const payloadRecord: WatchProgressRecord = {
-    ...record,
-    id: key,
-    user_id: normUser,
-    profile_name: normProfile || undefined,
-    updated_at: new Date(incomingDate).toISOString(),
-  }
-
   const url = `${config.url}/rest/v1/account_watch_history?on_conflict=key`
-  const structuredRow = {
+  const structuredRow: Record<string, unknown> = {
     key,
     account_email: normUser,
-    profile_name: effectiveProfile,
-    content_id: record.content_id,
-    content_type: record.content_type || 'movie',
-    season_number: record.season_number ?? null,
-    episode_number: record.episode_number ?? null,
+    profile_name: normProfile,
+    content_id: normContentId,
+    content_type: contentType,
+    season_number: seasonNumber,
+    episode_number: episodeNumber,
     progress_seconds: record.progress_seconds ?? 0,
     duration_seconds: record.duration_seconds ?? 0,
     completed: Boolean(record.completed),
     data: payloadRecord,
-    updated_at: payloadRecord.updated_at,
+    updated_at: revive ? nowIso : payloadRecord.updated_at,
+  }
+  if (supportsDeletedAt) {
+    structuredRow.deleted_at = null
   }
 
   let response = await fetch(url, {
@@ -550,7 +745,18 @@ export async function saveUserWatchRecord(
     body: JSON.stringify([structuredRow]),
   })
 
-  // Fallback if Supabase table still uses legacy (key, data, updated_at) columns
+  if (response.status === 400 && supportsDeletedAt) {
+    delete structuredRow.deleted_at
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...restHeaders(config),
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([structuredRow]),
+    })
+  }
+
   if (response.status === 400) {
     response = await fetch(url, {
       method: 'POST',
@@ -577,7 +783,9 @@ export async function saveUserWatchRecord(
 }
 
 /**
- * Batch save multiple progress records (e.g. flushing an offline queue).
+ * Batch save multiple progress records (offline queue flush).
+ * Forces `revive: false` on every record so offline queues NEVER resurrect
+ * titles deleted from another device while offline.
  */
 export async function batchSaveUserWatchRecords(
   config: SupabaseConfig,
@@ -589,22 +797,30 @@ export async function batchSaveUserWatchRecords(
   let lastError: unknown = null
   for (const record of records) {
     try {
-      const res = await saveUserWatchRecord(config, userId, record, profileName)
+      const res = await saveUserWatchRecord(
+        config,
+        userId,
+        { ...record, revive: false },
+        profileName,
+      )
       if (res.ok) savedCount++
     } catch (err) {
       lastError = err
-      // Continue saving remaining records
     }
   }
   if (records.length > 0 && savedCount === 0 && lastError) {
-    throw lastError instanceof Error ? lastError : new Error('Supabase batch watch progress write failed.')
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Supabase batch watch progress write failed.')
   }
   return { ok: true, savedCount }
 }
 
 /**
- * Deletes a user's watch progress record(s) from Supabase.
- * Purges itemized row(s) and cleans legacy composite dictionary entries.
+ * Soft-deletes (tombstones) watch progress for a show/movie or a specific
+ * TV episode via `delete_profile_watch_item`:
+ *   - When both `seasonNumber` and `episodeNumber` are supplied: deletes only that episode.
+ *   - Otherwise: tombstones all rows for that title/show under the profile.
  */
 export async function deleteUserWatchRecord(
   config: SupabaseConfig,
@@ -612,18 +828,19 @@ export async function deleteUserWatchRecord(
   contentId: string,
   extraIds: Array<string | number> = [],
   profileName?: string | null,
+  seasonNumber?: number | null,
+  episodeNumber?: number | null,
 ): Promise<{ ok: boolean }> {
-  const normUser = userId.trim().toLowerCase()
-  const normProfile = profileName?.trim().toLowerCase() || ''
-  const userPrefix = normProfile ? `${normUser}::${normProfile}` : normUser
-  if (!normUser || !contentId) return { ok: false }
+  const normUser = normalizeAccountEmail(userId)
+  const normProfile = normalizeProfileName(profileName)
+  const normCid = normalizeContentId(contentId)
+  if (!normUser || !normCid) return { ok: false }
 
   const idsToDelete = new Set<string>()
-  const clean = (id: string | number) => String(id).trim()
   const addVariants = (raw: string | number) => {
-    const s = clean(raw)
+    const s = String(raw).trim()
     if (!s) return
-    const stripped = s.replace(/^(movie|tv)-/, '')
+    const stripped = normalizeContentId(s)
     idsToDelete.add(s)
     idsToDelete.add(stripped)
     if (/^\d+$/.test(stripped)) {
@@ -638,61 +855,90 @@ export async function deleteUserWatchRecord(
     }
   }
 
-  // 1. Delete itemized progress rows matching account + profile + content IDs
-  for (const id of idsToDelete) {
-    if (!id) continue
-    try {
-      const deleteUrl = `${config.url}/rest/v1/account_watch_history?key=like.${encodeURIComponent(
-        `${userPrefix}::${id}`,
-      )}*`
-      await fetch(deleteUrl, {
-        method: 'DELETE',
-        headers: restHeaders(config),
-      })
-      if (normProfile) {
-        const structuredDeleteUrl = `${config.url}/rest/v1/account_watch_history?account_email=eq.${encodeURIComponent(
-          normUser,
-        )}&profile_name=eq.${encodeURIComponent(normProfile)}&content_id=eq.${encodeURIComponent(id)}`
-        await fetch(structuredDeleteUrl, {
-          method: 'DELETE',
-          headers: restHeaders(config),
-        }).catch(() => {})
-      }
-    } catch {
-      // Best-effort delete
+  const hasEpisode =
+    seasonNumber != null &&
+    episodeNumber != null &&
+    Number.isFinite(Number(seasonNumber)) &&
+    Number.isFinite(Number(episodeNumber))
+
+  // Primary path: atomic SQL tombstone RPC
+  try {
+    const rpcUrl = `${config.url}/rest/v1/rpc/delete_profile_watch_item`
+    const rpcRes = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: restHeaders(config),
+      body: JSON.stringify({
+        p_account_email: normUser,
+        p_profile_name: normProfile,
+        p_content_id: normCid,
+        p_extra_ids: Array.from(idsToDelete),
+        p_season_number: hasEpisode ? Number(seasonNumber) : null,
+        p_episode_number: hasEpisode ? Number(episodeNumber) : null,
+      }),
+    })
+    if (rpcRes.ok) {
+      return { ok: true }
+    }
+    const detail = await rpcRes.text().catch(() => '')
+    if (!isMissingMigratedRpcOrColumn(rpcRes.status, detail)) {
+      throw new Error(`Supabase watch delete failed (${rpcRes.status}). ${detail}`.trim())
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Supabase watch delete failed')) {
+      throw err
     }
   }
 
-  // 2. Also remove from legacy composite dictionaries (both ::continue_watching
-  //    and 2-segment email::profile rows) and purge any row if empty
-  const compositeKeys = normProfile
-    ? [`${userPrefix}::continue_watching`, userPrefix]
-    : [`${userPrefix}::continue_watching`, normUser]
-  for (const compositeKey of compositeKeys) {
+  // Fallback path (pre-migration DB or table-mocked unit tests)
+  const nowIso = new Date().toISOString()
+  const userPrefix = `${normUser}::${normProfile}`
+  for (const id of idsToDelete) {
+    if (!id) continue
+    const keyFilter = hasEpisode
+      ? `key=eq.${encodeURIComponent(`${userPrefix}::${id}::s${Number(seasonNumber)}e${Number(episodeNumber)}`)}`
+      : `key=like.${encodeURIComponent(`${userPrefix}::${id}`)}*`
+
+    const tombstoneUrl = `${config.url}/rest/v1/account_watch_history?${keyFilter}`
     try {
-      const existing = await fetchWatchHistory(config, compositeKey)
-      if (existing) {
-        let modified = false
-        for (const [key, item] of Object.entries(existing)) {
-          const itemMovie = (item as any)?.movie || item
-          const itemId = String((itemMovie as any)?.id || key)
-          const itemTmdbId = String((itemMovie as any)?.tmdbId || '')
-          const itemImdbId = String((itemMovie as any)?.imdbId || '')
-          if (
-            idsToDelete.has(key) ||
-            idsToDelete.has(itemId) ||
-            idsToDelete.has(itemId.replace(/^(movie|tv)-/, '')) ||
-            (itemTmdbId && idsToDelete.has(itemTmdbId)) ||
-            (itemImdbId && idsToDelete.has(itemImdbId))
-          ) {
-            delete existing[key]
-            modified = true
-          }
-        }
-        if (modified) {
-          // saveWatchHistory automatically hard-deletes the row if `existing` is now `{}`
-          await saveWatchHistory(config, compositeKey, existing)
-        }
+      const patchRes = await fetch(tombstoneUrl, {
+        method: 'PATCH',
+        headers: {
+          ...restHeaders(config),
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ deleted_at: nowIso, updated_at: nowIso }),
+      })
+
+      if (patchRes.status === 400) {
+        await fetch(tombstoneUrl, {
+          method: 'DELETE',
+          headers: restHeaders(config),
+        })
+      }
+
+      const structuredFilter = hasEpisode
+        ? `account_email=eq.${encodeURIComponent(normUser)}&profile_name=eq.${encodeURIComponent(
+            normProfile,
+          )}&content_id=eq.${encodeURIComponent(id)}&season_number=eq.${Number(
+            seasonNumber,
+          )}&episode_number=eq.${Number(episodeNumber)}`
+        : `account_email=eq.${encodeURIComponent(normUser)}&profile_name=eq.${encodeURIComponent(
+            normProfile,
+          )}&content_id=eq.${encodeURIComponent(id)}`
+      const structuredUrl = `${config.url}/rest/v1/account_watch_history?${structuredFilter}`
+      const sPatch = await fetch(structuredUrl, {
+        method: 'PATCH',
+        headers: {
+          ...restHeaders(config),
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ deleted_at: nowIso, updated_at: nowIso }),
+      }).catch(() => null)
+      if (sPatch && sPatch.status === 400) {
+        await fetch(structuredUrl, {
+          method: 'DELETE',
+          headers: restHeaders(config),
+        }).catch(() => {})
       }
     } catch {
       // Best-effort

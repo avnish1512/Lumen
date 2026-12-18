@@ -1,7 +1,7 @@
 /* global process */
 import Constants from 'expo-constants'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, BackHandler, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, AppState, BackHandler, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { WebView } from 'react-native-webview'
 
 const MAX_RETRIES = 5
@@ -66,6 +66,23 @@ export default function ExpoWebShell() {
       // ignore non-json messages
     }
   }, [updateCanGoBack])
+
+  // Trigger immediate cross-device watch history sync when mobile app returns to foreground
+  useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && webViewRef.current) {
+        webViewRef.current.injectJavaScript(`
+          (function() {
+            try {
+              window.dispatchEvent(new CustomEvent('lumen:app-active'));
+            } catch (e) {}
+          })();
+          true;
+        `)
+      }
+    })
+    return () => appStateSub.remove()
+  }, [])
 
   // Hardware back button support for Android
   useEffect(() => {

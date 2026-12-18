@@ -74,6 +74,20 @@ describe('Cross-Device Continue Watching Synchronization', () => {
 
       const res = await saveWatchProgressRecord(mockRecord)
       expect(res.ok).toBe(true)
+      const expectedPayloadRecord = {
+        user_id: userEmail,
+        content_id: '550',
+        content_type: 'movie',
+        season_number: null,
+        episode_number: null,
+        progress_seconds: 2100,
+        duration_seconds: 6000,
+        updated_at: mockRecord.updated_at,
+        completed: false,
+        movie: mockRecord.movie,
+        profile_name: 'default',
+        revive: false,
+      }
       expect(globalThis.fetch).toHaveBeenCalledWith(
         '/api/watch-history',
         expect.objectContaining({
@@ -81,7 +95,7 @@ describe('Cross-Device Continue Watching Synchronization', () => {
           headers: expect.objectContaining({
             Authorization: `Bearer ${sessionToken}`,
           }),
-          body: JSON.stringify({ record: mockRecord }),
+          body: JSON.stringify({ record: expectedPayloadRecord, profile: 'default' }),
         }),
       )
     })
@@ -395,7 +409,23 @@ describe('Cross-Device Continue Watching Synchronization', () => {
         '/api/watch-history',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ records: [record1] }),
+          body: JSON.stringify({
+            records: [
+              {
+                user_id: 'user@example.com',
+                content_id: '888',
+                content_type: 'movie',
+                season_number: null,
+                episode_number: null,
+                progress_seconds: 900,
+                duration_seconds: 3600,
+                updated_at: record1.updated_at,
+                completed: false,
+                profile_name: 'default',
+                revive: false,
+              },
+            ],
+          }),
         }),
       )
       expect(getOfflineQueue()).toHaveLength(0)
@@ -445,10 +475,10 @@ describe('Cross-Device Continue Watching Synchronization', () => {
             'Content-Type': 'application/json',
           }),
           body: JSON.stringify({
-            key: userEmail,
             user_id: userEmail,
-            content_id: 'movie-550',
-            movieId: 'movie-550',
+            profile: 'default',
+            content_id: '550',
+            content_type: 'movie',
             tmdbId: 550,
           }),
         }),

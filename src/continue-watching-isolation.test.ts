@@ -40,58 +40,51 @@ describe('Continue Watching Removal & Account Isolation', () => {
         expect.objectContaining({
           method: 'DELETE',
           body: JSON.stringify({
-            key: userEmail,
             user_id: userEmail,
-            content_id: 'movie-550',
-            movieId: 'movie-550',
+            profile: 'default',
+            content_id: '550',
+            content_type: 'movie',
             tmdbId: 550,
           }),
         }),
       )
     })
 
-    it('deleteUserWatchRecord in supabase-core purges both itemized records and composite rows', async () => {
-      const deletedUrls: string[] = []
-      let savedCompositeBody: any = null
+    it('deleteUserWatchRecord calls delete_profile_watch_item RPC with normalized IDs and optional episode coords', async () => {
+      const rpcCalls: Array<{ url: string; body: any }> = []
 
       globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-        if (init?.method === 'DELETE') {
-          deletedUrls.push(url)
-          return { ok: true } as Response
-        }
-        if (url.includes('select=data') && !init?.method) {
-          // fetchWatchHistory returns composite continue_watching row
-          return {
-            ok: true,
-            json: async () => [
-              {
-                data: {
-                  '550': { movie: { id: '550', title: 'Fight Club' } },
-                  '999': { movie: { id: '999', title: 'The Matrix' } },
-                },
-              },
-            ],
-          } as Response
-        }
-        if (init?.method === 'POST') {
-          savedCompositeBody = JSON.parse(String(init.body))
-          return { ok: true } as Response
+        if (url.includes('/rpc/delete_profile_watch_item') && init?.method === 'POST') {
+          rpcCalls.push({ url, body: JSON.parse(String(init.body)) })
+          return { ok: true, json: async () => 1 } as Response
         }
         return { ok: true, json: async () => [] } as Response
       })
 
-      const mockConfig = { url: 'https://test.supabase.co', anonKey: 'anon', serviceKey: 'service' }
-      const res = await deleteUserWatchRecord(mockConfig, 'user@example.com', 'movie-550', [550])
-      expect(res.ok).toBe(true)
+      const mockConfig = { url: 'https://test.supabase.co', serviceKey: 'service' }
+      const showRes = await deleteUserWatchRecord(mockConfig, 'user@example.com', 'movie-550', [550], 'King')
+      expect(showRes.ok).toBe(true)
+      expect(rpcCalls[0]?.body).toEqual(
+        expect.objectContaining({
+          p_account_email: 'user@example.com',
+          p_profile_name: 'king',
+          p_content_id: '550',
+          p_season_number: null,
+          p_episode_number: null,
+        }),
+      )
 
-      // Verified itemized delete calls for both movie-550 and 550
-      expect(deletedUrls.some((u) => u.includes('550'))).toBe(true)
-
-      // Verified composite continue_watching has '550' removed and '999' preserved
-      expect(savedCompositeBody).not.toBeNull()
-      const data = savedCompositeBody[0]?.data
-      expect(data['550']).toBeUndefined()
-      expect(data['999']).toBeDefined()
+      const epRes = await deleteUserWatchRecord(mockConfig, 'user@example.com', 'tv-1399', [1399], 'King', 1, 3)
+      expect(epRes.ok).toBe(true)
+      expect(rpcCalls[1]?.body).toEqual(
+        expect.objectContaining({
+          p_account_email: 'user@example.com',
+          p_profile_name: 'king',
+          p_content_id: '1399',
+          p_season_number: 1,
+          p_episode_number: 3,
+        }),
+      )
     })
 
     it('prevents deleted items from reappearing when server returns a stale record', () => {
@@ -195,9 +188,23 @@ describe('Continue Watching Removal & Account Isolation', () => {
       const remaining = Object.values(merged)[0]
       expect(remaining.progressSeconds).toBe(70)
 
-      // When Device A deletes from database, authoritative server sync drops it on Device B
-      const reconciledAfterRemoteDelete = reconcileServerWatchHistory(merged, {}, user, true, Date.now())
+      // When Device A deletes from database, authoritative cache replacement drops it on Device B
+      const reconciledAfterRemoteDelete = reconcileServerWatchHistory(merged, {}, user, true)
       expect(Object.keys(reconciledAfterRemoteDelete)).toHaveLength(0)
+
+      // Even if Device B had a just-started local/queued entry or stale local item,
+      // server-authoritative sync replaces cache completely with server's active list
+      const freshLocal: any = {
+        '550': {
+          movie: { id: '550', tmdbId: 550, tmdbType: 'movie', title: 'Fight Club', type: 'Movie', genres: [], year: '1999', runtime: '139 min', rating: '8.8', maturity: 'R', progress: 15, hero: '', poster: '', still: '', synopsis: '', cast: [], director: '', awards: '', boxOffice: '', ratings: [] },
+          progress: 15,
+          progressSeconds: 1200,
+          durationSeconds: 7200,
+          updatedAt: Date.now(),
+        },
+      }
+      const replaced = reconcileServerWatchHistory(freshLocal, {}, user, true)
+      expect(Object.keys(replaced)).toHaveLength(0)
     })
   })
 })

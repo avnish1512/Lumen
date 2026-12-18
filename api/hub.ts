@@ -9,18 +9,21 @@
 import {
   fetchAccountProfiles,
   saveAccountProfiles,
-  fetchWatchHistory,
-  saveWatchHistory,
-  updateMovieProgress,
   fetchUserWatchProgress,
   saveUserWatchRecord,
   deleteUserWatchRecord,
   batchSaveUserWatchRecords,
   buildWatchRecordKey,
+  normalizeAccountEmail,
+  normalizeContentId,
+  normalizeContentType,
+  normalizeOptionalProfileName,
+  normalizeProfileName,
   type WatchProgressRecord,
   supabaseConfigFromEnv,
   type StoredProfile,
 } from './_lib/supabase-core.js'
+import { findDuplicateProfileName } from './_lib/watch-history-shared.js'
 import {
   createSessionToken,
   verifySessionToken,
@@ -846,10 +849,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         res.status(200).json({ ok: true, configured: Boolean(config), profiles: remoteProfiles })
         return
       }
-      const email = String(body.email ?? '').trim().toLowerCase()
+      const email = normalizeAccountEmail(String(body.email ?? ''))
       const profiles = body.profiles
       if (!email || !Array.isArray(profiles)) {
         res.status(400).json({ ok: false, error: 'email and profiles[] required.' })
+        return
+      }
+      const duplicateProfile = findDuplicateProfileName(profiles as Array<{ name?: string | null }>)
+      if (duplicateProfile) {
+        res.status(400).json({
+          ok: false,
+          error: `Profile name "${duplicateProfile}" already exists (names are unique case-insensitively).`,
+        })
         return
       }
       inMemoryProfilesMap.set(email, profiles as StoredProfile[])
@@ -872,28 +883,34 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const authHeader = req.headers?.authorization || (req.headers as any)?.['Authorization']
       const bearerToken = extractBearerToken(authHeader)
       const session = verifySessionToken(bearerToken, config, env)
+      if (bearerToken && !session) {
+        res.status(401).json({ ok: false, error: 'Invalid or expired session token.' })
+        return
+      }
       const authenticatedUserId = session?.userId ?? null
 
       if (req.method === 'GET') {
         const queryKey = (qv(req.query.key) ?? '').trim()
         const keyParts = queryKey ? queryKey.split('::') : []
-        const requestedUser = keyParts[0]?.toLowerCase() || (queryKey ? queryKey.toLowerCase() : '')
-        let queryProfile = (qv(req.query.profile) ?? qv(req.query.profile_name) ?? '').trim()
+        const requestedUser = normalizeAccountEmail(
+          qv(req.query.email) || qv(req.query.user_id) || keyParts[0] || queryKey,
+        )
+        let queryProfile = normalizeOptionalProfileName(
+          qv(req.query.profile) ?? qv(req.query.profile_name) ?? '',
+        )
         if (!queryProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
-          queryProfile = keyParts[1].trim()
+          queryProfile = normalizeOptionalProfileName(keyParts[1])
         }
         const targetUserId = authenticatedUserId || requestedUser
 
         // Security check: if authenticated as user A, prevent accessing user B's history
-        if (authenticatedUserId && requestedUser) {
-          if (requestedUser !== authenticatedUserId) {
-            res.status(403).json({ ok: false, error: 'Forbidden. You cannot access another account\'s watch history.' })
-            return
-          }
+        if (authenticatedUserId && requestedUser && requestedUser !== authenticatedUserId) {
+          res.status(403).json({ ok: false, error: 'Forbidden. You cannot access another account\'s watch history.' })
+          return
         }
 
         if (!targetUserId && !queryKey) {
-          res.status(400).json({ ok: false, error: 'Authenticated session or key is required.', history: null })
+          res.status(400).json({ ok: false, error: 'Authenticated session or email is required.', history: null })
           return
         }
 
@@ -905,22 +922,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         let records: WatchProgressRecord[] = []
         let history: Record<string, unknown> = {}
 
-        if (config) {
-          if (targetUserId) {
-            const resData = await fetchUserWatchProgress(config, targetUserId, queryProfile || null)
-            records = resData.records
-            history = resData.history
-          } else if (queryKey) {
-            const old = await fetchWatchHistory(config, queryKey)
-            if (old) history = old
-          }
+        if (config && targetUserId) {
+          const resData = await fetchUserWatchProgress(config, targetUserId, queryProfile || 'default')
+          records = resData.records
+          history = resData.history
         }
 
         res.status(200).json({
           ok: true,
           configured: Boolean(config),
           userId: targetUserId,
-          profile: queryProfile || null,
+          profile: queryProfile || 'default',
           records,
           history,
         })
@@ -943,22 +955,25 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         (typeof firstBatchRecord?.user_id === 'string' && firstBatchRecord.user_id.trim()) ||
         (typeof firstBatchRecord?.id === 'string' && firstBatchRecord.id.split('::')[0]) ||
         ''
-      const bodyUser =
-        keyParts[0]?.trim().toLowerCase() ||
-        (body.user_id ? String(body.user_id).trim().toLowerCase() : '') ||
-        recordUser.trim().toLowerCase()
+      const bodyUser = normalizeAccountEmail(
+        keyParts[0] ||
+          (body.user_id ? String(body.user_id) : '') ||
+          (body.email ? String(body.email) : '') ||
+          recordUser,
+      )
       const targetUserId = authenticatedUserId || bodyUser
-      let reqProfile = (
+      let reqProfile = normalizeOptionalProfileName(
         qv(req.query.profile) ??
-        qv(req.query.profile_name) ??
-        (body.profile ? String(body.profile) : '') ??
-        (body.profile_name ? String(body.profile_name) : '') ??
-        (recordObj?.profile_name ? String(recordObj.profile_name) : '') ??
-        ''
-      ).trim()
+          qv(req.query.profile_name) ??
+          (body.profile ? String(body.profile) : '') ??
+          (body.profile_name ? String(body.profile_name) : '') ??
+          (recordObj?.profile_name ? String(recordObj.profile_name) : '') ??
+          '',
+      )
       if (!reqProfile && keyParts.length > 1 && keyParts[1] !== 'continue_watching') {
-        reqProfile = keyParts[1].trim()
+        reqProfile = normalizeOptionalProfileName(keyParts[1])
       }
+      const effectiveProfile = normalizeProfileName(reqProfile)
 
       if (authenticatedUserId && bodyUser && bodyUser !== authenticatedUserId) {
         res.status(403).json({ ok: false, error: 'Forbidden. You cannot modify another account\'s watch history.' })
@@ -970,12 +985,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return
       }
 
-      // 0. Delete / Remove watch progress record
+      // 0. Soft-delete / Tombstone watch progress record (whole title or single episode)
       if (req.method === 'DELETE' || body.action === 'delete' || body.action === 'remove') {
-        const contentId = String(body.content_id || body.contentId || body.movieId || body.id || qv(req.query.content_id) || qv(req.query.movieId) || '').trim()
+        const rawContentId = String(body.content_id || body.contentId || body.movieId || body.id || qv(req.query.content_id) || qv(req.query.movieId) || '').trim()
+        const contentId = normalizeContentId(rawContentId)
         const tmdbId = body.tmdb_id || body.tmdbId || qv(req.query.tmdb_id) || qv(req.query.tmdbId)
         const imdbId = body.imdb_id || body.imdbId || qv(req.query.imdb_id) || qv(req.query.imdbId)
+        const seasonRaw = body.season_number ?? body.season ?? qv(req.query.season_number) ?? qv(req.query.season)
+        const episodeRaw = body.episode_number ?? body.episode ?? qv(req.query.episode_number) ?? qv(req.query.episode)
+        const seasonNum = seasonRaw != null && seasonRaw !== '' && Number.isFinite(Number(seasonRaw)) ? Number(seasonRaw) : null
+        const episodeNum = episodeRaw != null && episodeRaw !== '' && Number.isFinite(Number(episodeRaw)) ? Number(episodeRaw) : null
         const extraDeleteIds: Array<string | number> = []
+        if (rawContentId && rawContentId !== contentId) extraDeleteIds.push(rawContentId)
         if (typeof tmdbId === 'string' || typeof tmdbId === 'number') extraDeleteIds.push(tmdbId)
         if (typeof imdbId === 'string' || typeof imdbId === 'number') extraDeleteIds.push(imdbId)
         if (config && contentId) {
@@ -984,17 +1005,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             targetUserId,
             contentId,
             extraDeleteIds,
-            reqProfile || null,
+            effectiveProfile,
+            seasonNum,
+            episodeNum,
           )
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
       }
 
-      // 1. Batch progress records (e.g. offline queue flush)
+      // 1. Batch progress records (offline queue flush — always revive: false)
       if (Array.isArray(body.records)) {
         if (config) {
-          await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], reqProfile || null)
+          await batchSaveUserWatchRecords(config, targetUserId, body.records as WatchProgressRecord[], effectiveProfile)
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
@@ -1002,8 +1025,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       // 2. Single WatchProgressRecord
       if (body.record && typeof body.record === 'object') {
+        const rawRec = body.record as WatchProgressRecord
+        const normCid = normalizeContentId(rawRec.content_id, (rawRec.movie as any)?.tmdbId)
+        const normalizedRec: WatchProgressRecord = {
+          ...rawRec,
+          id: buildWatchRecordKey(targetUserId, normCid, rawRec.season_number, rawRec.episode_number, effectiveProfile),
+          user_id: targetUserId,
+          profile_name: normalizeProfileName(rawRec.profile_name || effectiveProfile),
+          content_id: normCid,
+          content_type: normalizeContentType(rawRec.content_type, rawRec.movie as any),
+          revive: Boolean(rawRec.revive ?? body.revive),
+        }
         if (config) {
-          await saveUserWatchRecord(config, targetUserId, body.record as WatchProgressRecord, reqProfile || null)
+          await saveUserWatchRecord(config, targetUserId, normalizedRec, effectiveProfile)
         }
         res.status(200).json({ ok: true, configured: Boolean(config) })
         return
@@ -1011,48 +1045,38 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       // 3. Direct progress fields: content_id / movieId + progress_seconds
       if (body.content_id || body.contentId || body.movieId) {
-        const contentId = String(body.content_id || body.contentId || body.movieId).trim()
+        const movie = (body.movie && typeof body.movie === 'object' ? body.movie : (body.movieData && typeof body.movieData === 'object' ? body.movieData : {})) as Record<string, unknown>
+        const contentId = normalizeContentId(String(body.content_id || body.contentId || body.movieId), (movie as any)?.tmdbId)
         const progressSeconds = typeof body.progress_seconds === 'number' ? body.progress_seconds : (typeof body.progressSeconds === 'number' ? body.progressSeconds : (typeof body.progress === 'number' ? body.progress : 0))
         const durationSeconds = typeof body.duration_seconds === 'number' ? body.duration_seconds : (typeof body.durationSeconds === 'number' ? body.durationSeconds : 7200)
         const season = body.season_number != null ? Number(body.season_number) : (body.season != null ? Number(body.season) : null)
         const episode = body.episode_number != null ? Number(body.episode_number) : (body.episode != null ? Number(body.episode) : null)
         const completed = Boolean(body.completed || (durationSeconds > 0 && progressSeconds >= 0.95 * durationSeconds))
-        const movie = (body.movie && typeof body.movie === 'object' ? body.movie : (body.movieData && typeof body.movieData === 'object' ? body.movieData : {})) as Record<string, unknown>
 
         const rec: WatchProgressRecord = {
-          id: buildWatchRecordKey(targetUserId, contentId, season, episode, reqProfile || null),
+          id: buildWatchRecordKey(targetUserId, contentId, season, episode, effectiveProfile),
           user_id: targetUserId,
-          profile_name: reqProfile || undefined,
+          profile_name: effectiveProfile,
           content_id: contentId,
-          content_type: (body.content_type || body.contentType || (movie.tmdbType === 'tv' ? 'tv' : 'movie')) as any,
+          content_type: normalizeContentType(String(body.content_type || body.contentType || ''), movie as any),
           season_number: season,
           episode_number: episode,
           progress_seconds: progressSeconds,
           duration_seconds: durationSeconds,
           updated_at: new Date().toISOString(),
           completed,
+          revive: Boolean(body.revive),
           movie,
         }
 
         if (config) {
-          await saveUserWatchRecord(config, targetUserId, rec, reqProfile || null)
+          await saveUserWatchRecord(config, targetUserId, rec, effectiveProfile)
         }
         res.status(200).json({ ok: true, configured: Boolean(config), record: rec })
         return
       }
 
-      // 4. Legacy full history map
-      if (body.history && typeof body.history === 'object') {
-        const defaultKey = reqProfile ? `${targetUserId}::${reqProfile}::continue_watching` : `${targetUserId}::continue_watching`
-        const key = String(body.key || defaultKey).trim()
-        if (config) {
-          await saveWatchHistory(config, key, body.history as Record<string, unknown>)
-        }
-        res.status(200).json({ ok: true, configured: Boolean(config) })
-        return
-      }
-
-      res.status(400).json({ ok: false, error: 'Valid watch record or history required.' })
+      res.status(400).json({ ok: false, error: 'Structured watch progress record required; legacy composite writes are disabled.' })
     } catch (error) {
       res.status(502).json({ ok: false, error: error instanceof Error ? error.message : 'Watch-history error.' })
     }

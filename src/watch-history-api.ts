@@ -3,9 +3,24 @@
 // Supports offline queuing, conflict resolution (timestamp-based), batching, and throttling.
 
 import { getSessionToken } from './accounts-api'
+import {
+  buildWatchHistoryEntryKey,
+  normalizeAccountEmail,
+  normalizeContentId,
+  normalizeContentType,
+  normalizeProfileName,
+} from '../api/_lib/watch-history-shared'
+
+export {
+  buildWatchHistoryEntryKey,
+  normalizeAccountEmail,
+  normalizeContentId,
+  normalizeContentType,
+  normalizeProfileName,
+}
 
 export type WatchProgressRecord = {
-  id: string
+  id?: string
   user_id: string
   profile_name?: string
   content_id: string
@@ -16,6 +31,7 @@ export type WatchProgressRecord = {
   duration_seconds: number
   updated_at: string
   completed: boolean
+  revive?: boolean
   movie?: Record<string, any>
 }
 
@@ -41,21 +57,47 @@ const progressMemoryCache = new Map<
 >()
 const CACHE_TTL_MS = 2500
 
-function sameWatchIdentity(keyA: string, movieA: any, keyB: string, movieB: any): boolean {
+function entrySeason(key: string, movie: any, explicitSeason?: number | null): number | null {
+  if (explicitSeason != null && Number.isFinite(Number(explicitSeason))) return Number(explicitSeason)
+  if (movie?.streamSeason != null && Number.isFinite(Number(movie.streamSeason))) return Number(movie.streamSeason)
+  const m = String(key || '').match(/::s(\d+)e(\d+)$/i)
+  return m ? Number(m[1]) : null
+}
+
+function entryEpisode(key: string, movie: any, explicitEp?: number | null): number | null {
+  if (explicitEp != null && Number.isFinite(Number(explicitEp))) return Number(explicitEp)
+  if (movie?.streamEpisode != null && Number.isFinite(Number(movie.streamEpisode))) return Number(movie.streamEpisode)
+  const m = String(key || '').match(/::s(\d+)e(\d+)$/i)
+  return m ? Number(m[2]) : null
+}
+
+function sameWatchIdentity(
+  keyA: string,
+  movieA: any,
+  keyB: string,
+  movieB: any,
+  seasonA?: number | null,
+  episodeA?: number | null,
+  seasonB?: number | null,
+  episodeB?: number | null,
+): boolean {
+  const sA = entrySeason(keyA, movieA, seasonA)
+  const eA = entryEpisode(keyA, movieA, episodeA)
+  const sB = entrySeason(keyB, movieB, seasonB)
+  const eB = entryEpisode(keyB, movieB, episodeB)
+  if (sA !== sB || eA !== eB) return false
+
   if (keyA === keyB) return true
   const mA = movieA && typeof movieA === 'object' ? movieA : {}
   const mB = movieB && typeof movieB === 'object' ? movieB : {}
-  const idA = String(mA.id || keyA).trim()
-  const idB = String(mB.id || keyB).trim()
-  if (idA && idB && idA === idB) return true
-  const strippedA = idA.replace(/^(movie|tv)-/, '')
-  const strippedB = idB.replace(/^(movie|tv)-/, '')
+  const idA = normalizeContentId(String(mA.id || keyA.split('::')[0] || ''))
+  const idB = normalizeContentId(String(mB.id || keyB.split('::')[0] || ''))
   const isTvA = mA.tmdbType === 'tv' || mA.type === 'series' || mA.type === 'Series'
   const isTvB = mB.tmdbType === 'tv' || mB.type === 'series' || mB.type === 'Series'
   const isAdultA = Boolean(mA.isHentaiOcean || mA.isPhub || mA.isPhub1 || mA.isPhub2 || mA.isPhub3 || mA.isPhub4 || mA.isJav || mA.isAdultEmbed || idA.startsWith('phub') || idA.startsWith('jav-') || idA.startsWith('hentai') || idA.startsWith('adultembed-'))
   const isAdultB = Boolean(mB.isHentaiOcean || mB.isPhub || mB.isPhub1 || mB.isPhub2 || mB.isPhub3 || mB.isPhub4 || mB.isJav || mB.isAdultEmbed || idB.startsWith('phub') || idB.startsWith('jav-') || idB.startsWith('hentai') || idB.startsWith('adultembed-'))
   if (isAdultA !== isAdultB) return false
-  if (strippedA && strippedB && strippedA === strippedB && isTvA === isTvB) return true
+  if (idA && idB && idA === idB && isTvA === isTvB) return true
   if (mA.tmdbId && mB.tmdbId && String(mA.tmdbId) === String(mB.tmdbId) && isTvA === isTvB) return true
   if (mA.imdbId && mB.imdbId && String(mA.imdbId) === String(mB.imdbId)) return true
   const normTitle = (v: unknown) => String(v ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -107,30 +149,64 @@ export function writeOfflineQueue(queue: WatchProgressRecord[]): void {
   }
 }
 
+function offlineQueueIdentity(record: WatchProgressRecord): string {
+  const u = normalizeAccountEmail(record.user_id)
+  const p = normalizeProfileName(record.profile_name)
+  const entry = buildWatchHistoryEntryKey(
+    record.content_id,
+    record.season_number,
+    record.episode_number,
+    record.movie?.tmdbId,
+  )
+  return `${u}::${p}::${entry}`
+}
+
 /**
  * Add a record to the offline sync queue. Replaces any existing pending
- * update for the same content / episode.
+ * update for the same profile + content / episode, and forces `revive: false`
+ * so offline replays can never resurrect a title deleted on another device.
  */
 export function enqueueOfflineProgress(record: WatchProgressRecord): void {
   const current = readOfflineQueue()
-  const key = record.id || `${record.user_id}::${record.content_id}`
-  const filtered = current.filter((r) => (r.id || `${r.user_id}::${r.content_id}`) !== key)
-  filtered.push(record)
+  const sanitized: WatchProgressRecord = {
+    ...record,
+    user_id: normalizeAccountEmail(record.user_id),
+    profile_name: normalizeProfileName(record.profile_name),
+    content_id: normalizeContentId(record.content_id, record.movie?.tmdbId),
+    revive: false,
+  }
+  delete sanitized.id
+  const identity = offlineQueueIdentity(sanitized)
+  const filtered = current.filter((r) => offlineQueueIdentity(r) !== identity)
+  filtered.push(sanitized)
   writeOfflineQueue(filtered)
 }
 
 /**
- * Flush all pending offline progress records to Supabase.
+ * Flush all pending offline progress records to Supabase via /api/watch-history.
+ * Always forces `revive: false` so tombstoned titles stay deleted.
  */
 export async function flushOfflineProgressQueue(): Promise<boolean> {
   const queue = readOfflineQueue()
   if (queue.length === 0) return true
 
+  const payloadRecords = queue.map((r) => {
+    const clean: WatchProgressRecord = {
+      ...r,
+      user_id: normalizeAccountEmail(r.user_id),
+      profile_name: normalizeProfileName(r.profile_name),
+      content_id: normalizeContentId(r.content_id, r.movie?.tmdbId),
+      revive: false,
+    }
+    delete clean.id
+    return clean
+  })
+
   try {
     const response = await fetch('/api/watch-history', {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ records: queue }),
+      body: JSON.stringify({ records: payloadRecords }),
     })
 
     if (response.ok) {
@@ -152,20 +228,21 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * Fetch all watch progress records for the authenticated account from Supabase.
- * Returns both the normalized record list and an instant-lookup map.
+ * Fetch all active watch progress records for the authenticated account + profile.
+ * Returns both the normalized record list and a map keyed by canonical content_id
+ * (or `{content_id}::s{S}e{E}` for TV episodes).
  */
 export async function fetchAccountWatchProgress(
   userEmail?: string,
   profileName?: string,
   forceRefresh = false,
 ): Promise<{ records: WatchProgressRecord[]; history: WatchHistoryMap; configured?: boolean } | null> {
-  if (userEmail && userEmail.toLowerCase() === 'guest@apple-tv.com') {
+  const normUser = normalizeAccountEmail(userEmail)
+  if (normUser === 'guest@apple-tv.com') {
     return { records: [], history: {} }
   }
 
-  const normUser = userEmail ? userEmail.trim().toLowerCase() : ''
-  const normProfile = profileName ? profileName.trim().toLowerCase() : ''
+  const normProfile = profileName != null ? normalizeProfileName(profileName) : ''
   const cacheKey = `${normUser}::${normProfile}`
 
   if (!forceRefresh) {
@@ -212,7 +289,16 @@ export async function fetchAccountWatchProgress(
     const upsertNormalizedEntry = (targetKey: string, candidate: WatchHistoryItem) => {
       const matchedKey =
         Object.keys(normalizedHistory).find((k) =>
-          sameWatchIdentity(k, normalizedHistory[k].movie, targetKey, candidate.movie),
+          sameWatchIdentity(
+            k,
+            normalizedHistory[k].movie,
+            targetKey,
+            candidate.movie,
+            normalizedHistory[k].seasonNumber,
+            normalizedHistory[k].episodeNumber,
+            candidate.seasonNumber,
+            candidate.episodeNumber,
+          ),
         ) ?? null
       if (!matchedKey) {
         normalizedHistory[targetKey] = candidate
@@ -235,12 +321,14 @@ export async function fetchAccountWatchProgress(
             progress: candidate.progress,
             progressSeconds: candidate.progressSeconds,
             durationSeconds: candidate.durationSeconds,
+            ...(candidate.seasonNumber != null ? { streamSeason: candidate.seasonNumber } : {}),
+            ...(candidate.episodeNumber != null ? { streamEpisode: candidate.episodeNumber } : {}),
           },
         }
       }
     }
 
-    // First populate from rawHistory
+    // Populate from server history map (when server provides legacy or pre-keyed map)
     for (const [key, item] of Object.entries(rawHistory)) {
       if (!item || typeof item !== 'object') continue
       const obj = item as Record<string, any>
@@ -249,19 +337,30 @@ export async function fetchAccountWatchProgress(
       const progressSec = typeof obj.progressSeconds === 'number' ? obj.progressSeconds : (typeof obj.progress === 'number' ? Math.round((obj.progress / 100) * duration) : 0)
       const pct = typeof obj.progress === 'number' ? obj.progress : (duration > 0 ? Math.min(100, Math.round((progressSec / duration) * 100)) : 0)
       const completed = Boolean(obj.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
+      const sNum = entrySeason(key, movie, obj.seasonNumber)
+      const eNum = entryEpisode(key, movie, obj.episodeNumber)
+      const entryKey = buildWatchHistoryEntryKey(
+        String(key.split('::')[0] || movie.tmdbId || movie.id),
+        sNum,
+        eNum,
+        movie.tmdbId,
+      )
 
-      upsertNormalizedEntry(key, {
+      upsertNormalizedEntry(entryKey, {
         movie: {
           ...movie,
           progress: pct,
           progressSeconds: progressSec,
           durationSeconds: duration,
+          ...(sNum != null ? { streamSeason: sNum } : {}),
+          ...(eNum != null ? { streamEpisode: eNum } : {}),
+          completed,
         },
         progress: pct,
         progressSeconds: progressSec,
         durationSeconds: duration,
-        seasonNumber: obj.seasonNumber ?? movie.streamSeason ?? null,
-        episodeNumber: obj.episodeNumber ?? movie.streamEpisode ?? null,
+        seasonNumber: sNum,
+        episodeNumber: eNum,
         completed,
         updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
         recordId: obj.recordId,
@@ -269,7 +368,7 @@ export async function fetchAccountWatchProgress(
       })
     }
 
-    // Next overlay from high-fidelity records
+    // Overlay authoritative structured records from Postgres
     for (const rec of records) {
       if (!rec || !rec.content_id) continue
       const duration = rec.duration_seconds > 0 ? rec.duration_seconds : 7200
@@ -277,15 +376,18 @@ export async function fetchAccountWatchProgress(
       const pct = duration > 0 ? Math.min(100, Math.round((progressSec / duration) * 100)) : 0
       const completed = Boolean(rec.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
       const updatedAtMs = new Date(rec.updated_at || Date.now()).getTime()
+      const normCid = normalizeContentId(rec.content_id, rec.movie?.tmdbId)
+      const entryKey = buildWatchHistoryEntryKey(normCid, rec.season_number, rec.episode_number, rec.movie?.tmdbId)
 
-      upsertNormalizedEntry(rec.content_id, {
+      upsertNormalizedEntry(entryKey, {
         movie: {
-          ...(rec.movie ?? { id: rec.content_id }),
+          ...(rec.movie ?? { id: normCid }),
           progress: pct,
           progressSeconds: progressSec,
           durationSeconds: duration,
           streamSeason: rec.season_number ?? undefined,
           streamEpisode: rec.episode_number ?? undefined,
+          completed,
         },
         progress: pct,
         progressSeconds: progressSec,
@@ -295,7 +397,7 @@ export async function fetchAccountWatchProgress(
         completed,
         updatedAt: updatedAtMs,
         recordId: rec.id,
-        userId: rec.user_id,
+        userId: normalizeAccountEmail(rec.user_id),
       })
     }
 
@@ -353,28 +455,36 @@ export async function saveWatchProgressRecord(
   profileName?: string,
   options?: { keepalive?: boolean },
 ): Promise<{ ok: boolean; queuedOffline?: boolean }> {
-  if (!record.user_id || record.user_id.toLowerCase() === 'guest@apple-tv.com') {
+  const normUser = normalizeAccountEmail(record.user_id)
+  if (!normUser || normUser === 'guest@apple-tv.com') {
     return { ok: true }
   }
 
-  const effectiveProfile = (profileName || record.profile_name || '').trim().toLowerCase()
+  const effectiveProfile = normalizeProfileName(profileName || record.profile_name)
+  const normCid = normalizeContentId(record.content_id, record.movie?.tmdbId)
   const recordWithProfile: WatchProgressRecord = {
     ...record,
-    ...(effectiveProfile ? { profile_name: effectiveProfile } : {}),
+    user_id: normUser,
+    profile_name: effectiveProfile,
+    content_id: normCid,
+    content_type: normalizeContentType(record.content_type, record.movie as any),
+    revive: Boolean(record.revive),
   }
+  // Only the server constructs DB primary keys.
+  delete recordWithProfile.id
 
   progressMemoryCache.clear()
 
-  // If browser is known to be offline, queue locally right away
+  // If browser is known to be offline, queue locally right away with revive: false
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     enqueueOfflineProgress(recordWithProfile)
     return { ok: true, queuedOffline: true }
   }
 
   try {
-    const bodyPayload: Record<string, any> = { record: recordWithProfile }
-    if (effectiveProfile) {
-      bodyPayload.profile = effectiveProfile
+    const bodyPayload: Record<string, any> = {
+      record: recordWithProfile,
+      profile: effectiveProfile,
     }
 
     let serialized = JSON.stringify(bodyPayload)
@@ -407,14 +517,14 @@ export async function saveWatchProgressRecord(
     const response = await fetch('/api/watch-history', fetchInit)
 
     if (!response.ok) {
-      // Server error or network glitch: queue for retry
+      // Server error or network glitch: queue for retry with revive: false
       enqueueOfflineProgress(recordWithProfile)
       return { ok: false, queuedOffline: true }
     }
 
     return { ok: true }
   } catch {
-    // Network failure: retain locally
+    // Network failure: retain locally with revive: false
     enqueueOfflineProgress(recordWithProfile)
     return { ok: false, queuedOffline: true }
   }
@@ -425,9 +535,10 @@ export function watchProgressToMovie(record: WatchProgressRecord): any {
   const progressSec = record.progress_seconds >= 0 ? record.progress_seconds : 0
   const pct = duration > 0 ? Math.min(100, Math.round((progressSec / duration) * 100)) : 0
   const completed = Boolean(record.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
+  const normCid = normalizeContentId(record.content_id, record.movie?.tmdbId)
 
   return {
-    ...(record.movie ?? { id: record.content_id }),
+    ...(record.movie ?? { id: normCid }),
     progress: pct,
     progressSeconds: progressSec,
     durationSeconds: duration,
@@ -446,8 +557,15 @@ export function recordsToWatchHistoryMap(records: WatchProgressRecord[]): WatchH
     const pct = duration > 0 ? Math.min(100, Math.round((progressSec / duration) * 100)) : 0
     const completed = Boolean(rec.completed || pct >= 95 || (duration > 0 && progressSec >= 0.95 * duration))
     const updatedAtMs = new Date(rec.updated_at || Date.now()).getTime()
+    const normCid = normalizeContentId(rec.content_id, rec.movie?.tmdbId)
+    const entryKey = buildWatchHistoryEntryKey(
+      normCid,
+      rec.season_number,
+      rec.episode_number,
+      rec.movie?.tmdbId,
+    )
 
-    map[rec.content_id] = {
+    map[entryKey] = {
       movie: watchProgressToMovie(rec),
       progress: pct,
       progressSeconds: progressSec,
@@ -457,10 +575,21 @@ export function recordsToWatchHistoryMap(records: WatchProgressRecord[]): WatchH
       completed,
       updatedAt: updatedAtMs,
       recordId: rec.id,
-      userId: rec.user_id,
+      userId: normalizeAccountEmail(rec.user_id),
     }
   }
   return map
+}
+
+/**
+ * Replaces the client cache cleanly with the server's authoritative active list.
+ */
+export function replaceWithServerHistory(
+  serverHistory: WatchHistoryMap | WatchProgressRecord[],
+): WatchHistoryMap {
+  return Array.isArray(serverHistory)
+    ? recordsToWatchHistoryMap(serverHistory)
+    : { ...serverHistory }
 }
 
 export const getOfflineQueue = readOfflineQueue
@@ -534,59 +663,37 @@ export function mergeWithServerHistory(
   return merged
 }
 
-// Backwards-compatible aliases for existing calls
-export async function fetchRemoteWatchHistory(
-  key: string,
-): Promise<Record<string, any> | null> {
-  const userEmail = key.includes('::') ? key.split('::')[0] : key
-  const res = await fetchAccountWatchProgress(userEmail)
-  return res ? res.history : null
-}
-
-export async function saveRemoteWatchHistory(
-  key: string,
-  history: Record<string, any>,
-  profileName?: string,
-): Promise<void> {
-  const userEmail = (key.includes('::') ? key.split('::')[0] : key).trim().toLowerCase()
-  if (!userEmail || userEmail === 'guest@apple-tv.com') {
-    return
-  }
-  const prof = (profileName || (key.includes('::') ? key.split('::')[1] : '')).trim().toLowerCase()
-  progressMemoryCache.clear()
-  try {
-    const payload: Record<string, any> = { key, user_id: userEmail, history }
-    if (prof) {
-      payload.profile = prof
-    }
-    await fetch('/api/watch-history', {
-      method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-    })
-  } catch {
-    // best-effort
-  }
-}
-
 export async function deleteRemoteMovieProgress(
-  key: string,
+  emailOrKey: string,
   movieId: string,
-  extra?: { tmdbId?: number | string; tmdbType?: string },
+  extra?: { tmdbId?: number | string; imdbId?: string; tmdbType?: string },
   profileName?: string,
+  seasonNumber?: number | null,
+  episodeNumber?: number | null,
 ): Promise<boolean> {
-  const userEmail = (key.includes('::') ? key.split('::')[0] : key).trim().toLowerCase()
+  const userEmail = normalizeAccountEmail(
+    emailOrKey.includes('::') ? emailOrKey.split('::')[0] : emailOrKey,
+  )
   if (!userEmail || userEmail === 'guest@apple-tv.com') {
     return true
   }
-  const prof = (profileName || (key.includes('::') ? key.split('::')[1] : '')).trim().toLowerCase()
+  const prof = normalizeProfileName(
+    profileName || (emailOrKey.includes('::') ? emailOrKey.split('::')[1] : ''),
+  )
+  const normCid = normalizeContentId(movieId, extra?.tmdbId)
+  const hasEpisode =
+    seasonNumber != null &&
+    episodeNumber != null &&
+    Number.isFinite(Number(seasonNumber)) &&
+    Number.isFinite(Number(episodeNumber))
   progressMemoryCache.clear()
 
-  // Purge any matching queued offline writes so deleted items leave zero trace
+  // Purge any matching queued offline writes (for a specific episode if given, or all episodes of the show)
   try {
     const targetIds = new Set<string>([
       String(movieId).trim(),
-      String(movieId).trim().replace(/^(movie|tv)-/, ''),
+      normCid,
+      String(movieId).trim().replace(/^(?:movie|tv)-/i, ''),
     ])
     if (extra?.tmdbId != null) {
       const t = String(extra.tmdbId).trim()
@@ -594,14 +701,27 @@ export async function deleteRemoteMovieProgress(
       targetIds.add(`movie-${t}`)
       targetIds.add(`tv-${t}`)
     }
+    if (extra?.imdbId) {
+      targetIds.add(String(extra.imdbId).trim())
+    }
     const queue = readOfflineQueue()
     if (queue.length > 0) {
       const filteredQueue = queue.filter((q) => {
-        const qUser = (q.user_id || '').trim().toLowerCase()
-        const qProf = (q.profile_name || '').trim().toLowerCase()
+        const qUser = normalizeAccountEmail(q.user_id)
+        const qProf = normalizeProfileName(q.profile_name)
         if (qUser !== userEmail) return true
-        if (prof && qProf && qProf !== prof) return true
-        return !targetIds.has(String(q.content_id || '').trim())
+        if (qProf !== prof) return true
+        const qCid = normalizeContentId(q.content_id, q.movie?.tmdbId)
+        if (!targetIds.has(qCid) && !targetIds.has(String(q.content_id || '').trim())) {
+          return true
+        }
+        if (hasEpisode) {
+          return (
+            q.season_number !== Number(seasonNumber) ||
+            q.episode_number !== Number(episodeNumber)
+          )
+        }
+        return false
       })
       if (filteredQueue.length !== queue.length) {
         writeOfflineQueue(filteredQueue)
@@ -613,14 +733,16 @@ export async function deleteRemoteMovieProgress(
 
   try {
     const payload: Record<string, any> = {
-      key,
       user_id: userEmail,
-      content_id: movieId,
-      movieId,
-      tmdbId: extra?.tmdbId,
+      profile: prof,
+      content_id: normCid,
+      content_type: normalizeContentType(extra?.tmdbType),
     }
-    if (prof) {
-      payload.profile = prof
+    if (extra?.tmdbId != null) payload.tmdbId = extra.tmdbId
+    if (extra?.imdbId) payload.imdbId = extra.imdbId
+    if (hasEpisode) {
+      payload.season_number = Number(seasonNumber)
+      payload.episode_number = Number(episodeNumber)
     }
     const response = await fetch('/api/watch-history', {
       method: 'DELETE',
@@ -631,36 +753,5 @@ export async function deleteRemoteMovieProgress(
   } catch {
     return false
   }
-}
-
-export async function saveRemoteMovieProgress(
-  key: string,
-  movieId: string,
-  movieData: Record<string, any>,
-): Promise<void> {
-  const userEmail = (key.includes('::') ? key.split('::')[0] : key).trim().toLowerCase()
-  if (!userEmail || userEmail === 'guest@apple-tv.com') {
-    return
-  }
-  const progressSec = typeof movieData.progressSeconds === 'number'
-    ? movieData.progressSeconds
-    : (typeof movieData.progress === 'number' ? Math.round((movieData.progress / 100) * 7200) : 0)
-  const durationSec = typeof movieData.durationSeconds === 'number' ? movieData.durationSeconds : 7200
-
-  const record: WatchProgressRecord = {
-    id: `${userEmail}::${movieId}`,
-    user_id: userEmail,
-    content_id: movieId,
-    content_type: movieData.tmdbType === 'tv' || movieData.type === 'series' ? 'tv' : 'movie',
-    season_number: typeof movieData.streamSeason === 'number' ? movieData.streamSeason : null,
-    episode_number: typeof movieData.streamEpisode === 'number' ? movieData.streamEpisode : null,
-    progress_seconds: progressSec,
-    duration_seconds: durationSec,
-    updated_at: new Date(movieData.updatedAt || Date.now()).toISOString(),
-    completed: Boolean(movieData.completed || (durationSec > 0 && progressSec >= 0.95 * durationSec)),
-    movie: movieData.movie ?? movieData,
-  }
-
-  await saveWatchProgressRecord(record)
 }
 
