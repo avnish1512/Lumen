@@ -172,6 +172,9 @@ import {
   topPosterUrl,
   hasTopPoster,
   proxiedAnimeImage,
+  proxiedLordImage,
+  normalizeHttpsImageUrl,
+  LORD_POSTER_FALLBACK_SVG,
   fetchTmdbAnimeArtwork,
   getCustomAnimePoster,
   setCustomAnimePoster,
@@ -211,6 +214,7 @@ import {
   INITIAL_PHUB4_VIDEOS,
   DEFAULT_PHUB4_CATEGORIES,
   PHUB4_PAGE_SIZE,
+  filterPhub4VideosLocally,
   getPhub4FallbackPool,
   normalizePhub4PageVideos,
   getCachedPhub4Catalog,
@@ -2480,7 +2484,7 @@ export async function fetchEpornerVideoDetail(id: string): Promise<EpornerVideoI
 export function epornerToMovieHelper(item: EpornerVideoItem): Movie {
   const rawKeywords = item.keywords ? item.keywords.split(',').map((k) => k.trim()).filter(Boolean) : []
   const genres = rawKeywords.length > 0 ? rawKeywords.slice(0, 3) : ['Indian', 'HD Video']
-  const thumb = item.default_thumb?.src || item.thumbs?.[0]?.src || ''
+  const thumb = normalizeHttpsImageUrl(item.default_thumb?.src || item.thumbs?.[0]?.src || '')
   const cleanId = item.id || ''
 
   return {
@@ -2772,8 +2776,198 @@ export function calculatePhubRelevanceScore(candidate: Movie, current: Movie): n
   return score
 }
 
+function stripLordVideoIdPrefix(id?: string): string {
+  return String(id || '').replace(/^(phub4-|phub3-|phub2-|phub1-|phub-|ae-|jav-)/, '').trim()
+}
+
+function isSameLordVideo(a?: Movie | null, b?: Movie | null): boolean {
+  if (!a || !b) return false
+  if (a.id && b.id && a.id === b.id) return true
+  const cleanA = stripLordVideoIdPrefix(a.id || a.hentaiSlug)
+  const cleanB = stripLordVideoIdPrefix(b.id || b.hentaiSlug)
+  return Boolean(cleanA && cleanB && cleanA === cleanB)
+}
+
+function resolveLordMoviePoster(movie?: Pick<Movie, 'poster' | 'hero' | 'still'> | null): string {
+  const raw = normalizeHttpsImageUrl(movie?.poster || movie?.hero || movie?.still || '')
+  if (!raw) return ''
+  return proxiedLordImage(raw)
+}
+
+function getCachedEpornerRelatedMovies(excludeMovie?: Movie | null): Movie[] {
+  const items: Movie[] = []
+  for (const data of epornerApiCache.values()) {
+    if (Array.isArray(data?.videos)) {
+      for (const raw of data.videos) {
+        const mapped = epornerToMovieHelper(raw)
+        if (!excludeMovie || !isSameLordVideo(mapped, excludeMovie)) {
+          items.push(mapped)
+        }
+      }
+    }
+  }
+  return items
+}
+
+function xvidItemToPhub2Movie(item: any, idx: number): Movie {
+  const norm = normalizeVideoItem(item, idx)
+  return pornApiToMovieHelper(
+    {
+      title: norm.title,
+      description: norm.description,
+      thumbnail_url: norm.thumb,
+      poster_url: norm.poster,
+      slug: String(norm.code || norm.id),
+      duration: norm.duration,
+      quality: 'HD',
+      views: 50000,
+      created_at: typeof item?.vod_time === 'string' ? item.vod_time : undefined,
+      categories: [{ name: norm.category, slug: norm.category.toLowerCase().replace(/\s+/g, '-') }],
+      pornstars: norm.actors?.map((a: string) => ({ name: a, slug: a.toLowerCase().replace(/\s+/g, '-') })),
+      episodes: norm.embedUrl
+        ? [{ name: 'Full', slug: 'full', sources: [{ server_name: 'Upload18', embed_url: norm.embedUrl }] }]
+        : undefined,
+    },
+    undefined,
+    'xvidapi',
+  )
+}
+
+function getCachedXvidRelatedMovies(excludeMovie?: Movie | null): Movie[] {
+  const items: Movie[] = []
+  for (const entry of xvidApiCache.values()) {
+    if (Array.isArray(entry?.list)) {
+      for (const raw of entry.list) {
+        const mapped = pornApiToMovieHelper(raw, undefined, 'xvidapi')
+        if (!excludeMovie || !isSameLordVideo(mapped, excludeMovie)) {
+          items.push(mapped)
+        }
+      }
+    }
+  }
+  return items
+}
+
+function mergeRankedLordRelated(currentMovie: Movie, ...pools: Movie[][]): Movie[] {
+  const seen = new Set<string>()
+  const result: Movie[] = []
+  for (const pool of pools) {
+    for (const item of pool) {
+      if (!item || isSameLordVideo(item, currentMovie)) continue
+      const key = stripLordVideoIdPrefix(item.id || item.hentaiSlug) || String(item.id || '')
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      result.push(item)
+    }
+  }
+  return result.sort((a, b) => calculatePhubRelevanceScore(b, currentMovie) - calculatePhubRelevanceScore(a, currentMovie))
+}
+
+async function fetchXvidVodQuery(query?: string): Promise<any[]> {
+  const qs = new URLSearchParams({ ac: 'detail', at: 'json', pagesize: '24' })
+  if (query && query.trim()) {
+    qs.set('wd', query.trim())
+  }
+  const candidates = [
+    `/api/xvid?${qs.toString()}`,
+    `/api/hub?kind=xvid&${qs.toString()}`,
+    `https://xvidapi.com/api.php/provide/vod?${qs.toString()}`,
+  ]
+  for (const url of candidates) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2500)
+    try {
+      const res = await fetch(url, { signal: controller.signal })
+      clearTimeout(timer)
+      if (!res.ok) continue
+      const data = await res.json()
+      if (Array.isArray(data?.list) && data.list.length > 0) {
+        return data.list
+      }
+    } catch {
+      clearTimeout(timer)
+    }
+  }
+  return []
+}
+
+async function fetchEpornerIndianRelatedMovies(movie: Movie): Promise<Movie[]> {
+  const actor = movie.cast?.[0]?.trim()
+  const genre = movie.genres?.[0]?.trim()
+  const cleanGenre =
+    genre && !['phub 3', 'hd video', 'indian'].includes(genre.toLowerCase()) ? genre : ''
+  const topic = actor || cleanGenre
+  const primaryQuery = topic ? `indian ${topic}` : 'indian'
+
+  let live: Movie[] = []
+  try {
+    let data = await fetchEpornerApi({
+      query: primaryQuery,
+      per_page: 16,
+      order: 'most-popular',
+      thumbsize: 'big',
+    })
+    if ((!data?.videos || data.videos.length < 4) && primaryQuery !== 'indian') {
+      data = await fetchEpornerApi({
+        query: 'indian',
+        per_page: 16,
+        order: 'most-popular',
+        thumbsize: 'big',
+      })
+    }
+    if (data && Array.isArray(data.videos) && data.videos.length > 0) {
+      live = data.videos.map(epornerToMovieHelper)
+    }
+  } catch { }
+
+  return mergeRankedLordRelated(
+    movie,
+    live,
+    getCachedEpornerRelatedMovies(movie),
+    EPORNER_INITIAL_VIDEOS.map(epornerToMovieHelper),
+  )
+}
+
+async function fetchXvidRelatedMovies(movie: Movie): Promise<Movie[]> {
+  const actor = movie.cast?.[0]?.trim()
+  const genre = movie.genres?.[0]?.trim()
+  const cleanGenre =
+    genre && !['phub', 'phub 2', 'porn', '4k', 'hd'].includes(genre.toLowerCase()) ? genre : ''
+  const titleWords = (movie.title || '')
+    .replace(/[^\w\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !['the', 'and', 'with', 'from', 'for', 'hd', 'video', 'full'].includes(w.toLowerCase()))
+    .slice(0, 2)
+    .join(' ')
+
+  let rawList: any[] = []
+  try {
+    rawList = await fetchXvidVodQuery(actor || cleanGenre || titleWords || 'teen')
+    if (rawList.length < 6 && cleanGenre && (actor || titleWords)) {
+      const genreList = await fetchXvidVodQuery(cleanGenre)
+      rawList = [...rawList, ...genreList]
+    }
+    if (rawList.length < 6) {
+      const broadList = await fetchXvidVodQuery()
+      rawList = [...rawList, ...broadList]
+    }
+  } catch { }
+
+  const live = rawList.map((item, idx) => xvidItemToPhub2Movie(item, idx))
+  return mergeRankedLordRelated(
+    movie,
+    live,
+    getCachedXvidRelatedMovies(movie),
+    INITIAL_XVID_VIDEOS.map((item) => pornApiToMovieHelper(item, undefined, 'xvidapi')),
+  )
+}
+
 async function fetchRelatedTitlesForMovie(movie: Movie): Promise<Movie[]> {
   if (!movie) return []
+
+  if (isPhub4Movie(movie)) {
+    return fetchPhub4Related(movie, 16)
+  }
 
   const isJav = Boolean(
     movie.isJav ||
@@ -2785,62 +2979,14 @@ async function fetchRelatedTitlesForMovie(movie: Movie): Promise<Movie[]> {
   const isPhub2 = isPhub2Movie(movie)
   const isPhub1 = isPhub1Movie(movie)
 
-  // 1. PHub 3 (Eporner API)
+  // 1. PHub 3 / Indian (Eporner API)
   if (isPhub3) {
-    try {
-      const actor = movie.cast?.[0]?.trim()
-      const genre = movie.genres?.[0]?.trim()
-      const titleWords = (movie.title || '')
-        .replace(/[^\w\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2 && !['the', 'and', 'with', 'from', 'for', 'hd', 'video'].includes(w.toLowerCase()))
-        .slice(0, 2)
-        .join(' ')
-      const query = actor || titleWords || (genre && genre !== 'PHub 3' && genre !== 'HD Video' ? genre : '') || 'all'
-      const data = await fetchEpornerApi({
-        query,
-        per_page: 16,
-        order: 'most-popular',
-        thumbsize: 'big',
-      })
-      if (data && Array.isArray(data.videos) && data.videos.length > 0) {
-        return data.videos
-          .map(epornerToMovieHelper)
-          .filter((m: Movie) => m.id !== movie.id)
-          .sort((a: Movie, b: Movie) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-      }
-    } catch { }
-    return EPORNER_INITIAL_VIDEOS.map(epornerToMovieHelper)
-      .filter((m) => m.id !== movie.id)
-      .sort((a, b) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
+    return fetchEpornerIndianRelatedMovies(movie)
   }
 
-  // 2. PHub 2 (XVidAPI / Upload18)
+  // 2. PHub 2 / Porn (XVidAPI / Upload18)
   if (isPhub2) {
-    try {
-      const actor = movie.cast?.[0]?.trim()
-      const genre = movie.genres?.[0]?.trim()
-      const titleWords = (movie.title || '')
-        .replace(/[^\w\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2 && !['the', 'and', 'with', 'from', 'for', 'hd', 'video'].includes(w.toLowerCase()))
-        .slice(0, 2)
-        .join(' ')
-      const query = actor || titleWords || (genre && genre !== 'PHub' && genre !== 'PHub 2' && genre !== '4K' ? genre : '') || 'teen'
-      const res = await fetch(`https://xvidapi.com/api.php/provide/vod?ac=detail&at=json&wd=${encodeURIComponent(query)}`)
-      if (res.ok) {
-        const data = await res.json()
-        if (Array.isArray(data.list) && data.list.length > 0) {
-          return data.list
-            .map((item: any, idx: number) => hanimeToMovieHelper(normalizeVideoItem(item, idx)))
-            .filter((m: Movie) => m.id !== movie.id)
-            .sort((a: Movie, b: Movie) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-        }
-      }
-    } catch { }
-    return INITIAL_HANIME_VIDEOS.map(hanimeToMovieHelper)
-      .filter((m) => m.id !== movie.id)
-      .sort((a, b) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
+    return fetchXvidRelatedMovies(movie)
   }
 
   // 3. PHub 1 (Porn API 4K)
@@ -8537,6 +8683,7 @@ function DetailScreen({
 
   useEffect(() => {
     let active = true
+    setLiveRelated([])
     void fetchRelatedTitlesForMovie(movie).then((items) => {
       if (active && items.length > 0) {
         setLiveRelated(items)
@@ -10316,6 +10463,8 @@ export function WatchScreen({
     setPhub4SelectedQuality('')
     setPhub4PreferEmbed(false)
     setPhub4Resolving(isPhub4Video)
+    setPhubRelated([])
+    setPhub4Related([])
   }, [movie.id, isPhub4Video])
 
   useEffect(() => {
@@ -10412,54 +10561,18 @@ export function WatchScreen({
     async function loadPhubRelated() {
       try {
         if (isPhub2Video) {
-          const actor = movie.cast?.[0]?.trim()
-          const genre = movie.genres?.[0]?.trim()
-          const titleWords = (movie.title || '')
-            .replace(/[^\w\s]/g, ' ')
-            .split(/\s+/)
-            .filter((w) => w.length > 2 && !['the', 'and', 'with', 'from', 'for', 'hd', 'video', 'full'].includes(w.toLowerCase()))
-            .slice(0, 2)
-            .join(' ')
-          const query = actor || titleWords || (genre && genre !== 'PHub' && genre !== 'PHub 2' && genre !== '4K' ? genre : '') || 'teen'
-          const res = await fetch(`https://xvidapi.com/api.php/provide/vod?ac=detail&at=json&wd=${encodeURIComponent(query)}`)
-          if (res.ok) {
-            const data = await res.json()
-            if (active && Array.isArray(data.list) && data.list.length > 0) {
-              setPhubRelated(
-                data.list
-                  .map((item: any, idx: number) => hanimeToMovieHelper(normalizeVideoItem(item, idx)))
-                  .filter((m: Movie) => m.id !== movie.id)
-                  .sort((a: Movie, b: Movie) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-              )
-              return
-            }
+          const items = await fetchXvidRelatedMovies(movie)
+          if (active && items.length > 0) {
+            setPhubRelated(items)
           }
+          return
         }
         if (isPhub3Video) {
-          const actor = movie.cast?.[0]?.trim()
-          const genre = movie.genres?.[0]?.trim()
-          const titleWords = (movie.title || '')
-            .replace(/[^\w\s]/g, ' ')
-            .split(/\s+/)
-            .filter((w) => w.length > 2 && !['the', 'and', 'with', 'from', 'for', 'hd', 'video', 'full'].includes(w.toLowerCase()))
-            .slice(0, 2)
-            .join(' ')
-          const query = actor || titleWords || (genre && genre !== 'PHub 3' && genre !== 'HD Video' ? genre : '') || 'all'
-          const data = await fetchEpornerApi({
-            query,
-            per_page: 16,
-            order: 'most-popular',
-            thumbsize: 'big',
-          })
-          if (active && data && Array.isArray(data.videos) && data.videos.length > 0) {
-            setPhubRelated(
-              data.videos
-                .map(epornerToMovieHelper)
-                .filter((m: Movie) => m.id !== movie.id)
-                .sort((a: Movie, b: Movie) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-            )
-            return
+          const items = await fetchEpornerIndianRelatedMovies(movie)
+          if (active && items.length > 0) {
+            setPhubRelated(items)
           }
+          return
         }
         const cat = movie.genres?.[0]
         const catSlug = cat ? cat.toLowerCase().replace(/\s+/g, '-') : 'amateur'
@@ -10602,78 +10715,52 @@ export function WatchScreen({
       }
     }
 
-    // 2. PHub (PHub 1, PHub 2, PHub 3) related recommendations
+    // 2. PHub / Indian / Porn / Adult related recommendations (handled before generic liveRelated)
+    if (isPhub4Video) {
+      return mergeRankedLordRelated(
+        movie,
+        phub4Related,
+        liveRelated.filter((m) => isPhub4Movie(m)),
+        getPhub4FallbackPool().map(phub4ToMovie),
+      ).slice(0, 18)
+    }
+
     if (isPhub3Video) {
-      const fallback = EPORNER_INITIAL_VIDEOS.map(epornerToMovieHelper).filter((m) => m.id !== movie.id)
-      const pool = [...phubRelated, ...liveRelated.filter((m) => isPhub3Movie(m) && m.id !== movie.id), ...fallback]
-      const seen = new Set<string>()
-      const result: Movie[] = []
-      for (const item of pool) {
-        if (!seen.has(String(item.id))) {
-          seen.add(String(item.id))
-          result.push(item)
-        }
-      }
-      return result
-        .sort((a, b) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-        .slice(0, 18)
+      return mergeRankedLordRelated(
+        movie,
+        phubRelated,
+        liveRelated.filter((m) => isPhub3Movie(m)),
+        getCachedEpornerRelatedMovies(movie),
+        EPORNER_INITIAL_VIDEOS.map(epornerToMovieHelper),
+      ).slice(0, 18)
     }
 
     if (isPhub2Video) {
-      const fallback = INITIAL_HANIME_VIDEOS.map(hanimeToMovieHelper).filter((m) => m.id !== movie.id)
-      const pool = [...phubRelated, ...liveRelated.filter((m) => isPhub2Movie(m) && m.id !== movie.id), ...fallback]
-      const seen = new Set<string>()
-      const result: Movie[] = []
-      for (const item of pool) {
-        if (!seen.has(String(item.id))) {
-          seen.add(String(item.id))
-          result.push(item)
-        }
-      }
-      return result
-        .sort((a, b) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-        .slice(0, 18)
+      return mergeRankedLordRelated(
+        movie,
+        phubRelated,
+        liveRelated.filter((m) => isPhub2Movie(m)),
+        getCachedXvidRelatedMovies(movie),
+        INITIAL_XVID_VIDEOS.map((item) => pornApiToMovieHelper(item, undefined, 'xvidapi')),
+      ).slice(0, 18)
     }
 
     if (isPhub1Video || isPhubVideo) {
-      const fallback = INITIAL_HANIME_VIDEOS.map(hanimeToMovieHelper).filter((m) => m.id !== movie.id)
-      const pool = [...phubRelated, ...liveRelated.filter((m) => isPhubMovie(m) && m.id !== movie.id), ...fallback]
-      const seen = new Set<string>()
-      const result: Movie[] = []
-      for (const item of pool) {
-        if (!seen.has(String(item.id))) {
-          seen.add(String(item.id))
-          result.push(item)
-        }
-      }
-      return result
-        .sort((a, b) => calculatePhubRelevanceScore(b, movie) - calculatePhubRelevanceScore(a, movie))
-        .slice(0, 18)
-    }
-
-    // 3. Live related videos from provider / AniList / TMDB
-    if (liveRelated.length > 0) {
-      return liveRelated.slice(0, 16)
+      return mergeRankedLordRelated(
+        movie,
+        phubRelated,
+        liveRelated.filter((m) => isPhubMovie(m)),
+        INITIAL_PHUB1_VIDEOS.map((item) => pornApiToMovieHelper(item)),
+      ).slice(0, 18)
     }
 
     if (isJavVideo && javRelated.length > 0) {
       return javRelated.slice(0, 16)
     }
 
-    if (isPhub4Video) {
-      const pool = [
-        ...phub4Related,
-        ...INITIAL_PHUB4_VIDEOS.map(phub4ToMovie).filter((m) => m.id !== movie.id),
-      ]
-      const seen = new Set<string>()
-      const result: Movie[] = []
-      for (const item of pool) {
-        if (!seen.has(String(item.id)) && item.id !== movie.id) {
-          seen.add(String(item.id))
-          result.push(item)
-        }
-      }
-      return result.slice(0, 16)
+    // 3. Live related videos from provider / AniList / TMDB
+    if (liveRelated.length > 0) {
+      return liveRelated.slice(0, 16)
     }
 
     if (isAdultEmbedVideo && adultEmbedRelated.length > 0) {
@@ -11525,13 +11612,13 @@ export function WatchScreen({
             else parsedViews = Math.round(num)
           }
         }
+        const resolvedPoster = resolveLordMoviePoster(m) || LORD_POSTER_FALLBACK_SVG
         return {
           key: `phub-more-${m.id || idx}`,
           movie: m,
           title: cleanHtmlEntities(m.title),
-          thumbnail: m.poster || m.hero || m.still || '',
-          fallbackThumbnail:
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
+          thumbnail: resolvedPoster,
+          fallbackThumbnail: LORD_POSTER_FALLBACK_SVG,
           duration,
           channelName,
           verified: true,
@@ -11551,6 +11638,7 @@ export function WatchScreen({
           <YtPhubVideoGrid
             items={moreYtItems}
             onPlay={(m) => onSelectMovie?.(m)}
+            eagerImages={true}
           />
         </section>
       )
@@ -11933,7 +12021,7 @@ export function WatchScreen({
         <div
           className="stream-placeholder"
           style={{
-            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.82)), url(${movie.still || movie.poster || ''})`,
+            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.82)), url(${resolveLordMoviePoster(movie) || LORD_POSTER_FALLBACK_SVG})`,
           }}
         >
           <LoaderCircle className="spin-icon" />
@@ -12016,7 +12104,7 @@ export function WatchScreen({
         <div
           className="stream-placeholder external-stream-placeholder"
           style={{
-            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.2), rgba(0,0,0,.84)), url(${movie.still})`,
+            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.2), rgba(0,0,0,.84)), url(${resolveLordMoviePoster(movie) || LORD_POSTER_FALLBACK_SVG})`,
           }}
         >
           <Play fill="currentColor" strokeWidth={0} />
@@ -12034,7 +12122,7 @@ export function WatchScreen({
         <div
           className="stream-placeholder"
           style={{
-            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.82)), url(${movie.still})`,
+            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.82)), url(${resolveLordMoviePoster(movie) || LORD_POSTER_FALLBACK_SVG})`,
           }}
         >
           {streamLoading ? (
@@ -19367,11 +19455,13 @@ function YtPhubVideoGrid({
   savedIds,
   onPlay,
   onToggleSave,
+  eagerImages = false,
 }: {
   items: YtPhubCardItem[]
   savedIds?: Set<string>
   onPlay: (movie: Movie) => void
   onToggleSave?: (movie: Movie) => void
+  eagerImages?: boolean
 }) {
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null)
 
@@ -19405,15 +19495,30 @@ function YtPhubVideoGrid({
           >
             <div className="yt-home-thumb-wrap">
               <img
-                src={item.thumbnail || item.fallbackThumbnail}
+                src={proxiedLordImage(item.thumbnail) || item.fallbackThumbnail || LORD_POSTER_FALLBACK_SVG}
                 referrerPolicy="no-referrer"
                 alt={item.title}
-                loading="lazy"
+                loading={eagerImages ? 'eager' : 'lazy'}
+                decoding="async"
                 onError={(event) => {
                   const target = event.target as HTMLImageElement
-                  target.onerror = null
-                  if (item.fallbackThumbnail && target.src !== item.fallbackThumbnail) {
+                  const step = target.dataset.fallbackStep || ''
+                  if (!step) {
+                    const proxied = proxiedLordImage(item.thumbnail, true)
+                    if (proxied && proxied !== target.getAttribute('src')) {
+                      target.dataset.fallbackStep = 'proxied'
+                      target.src = proxied
+                      return
+                    }
+                  }
+                  if (step !== 'fallback' && item.fallbackThumbnail && target.src !== item.fallbackThumbnail) {
+                    target.dataset.fallbackStep = 'fallback'
                     target.src = item.fallbackThumbnail
+                    return
+                  }
+                  target.onerror = null
+                  if (target.src !== LORD_POSTER_FALLBACK_SVG) {
+                    target.src = LORD_POSTER_FALLBACK_SVG
                   }
                 }}
               />
@@ -20056,7 +20161,7 @@ function LordPhubSection({
         key: `phub-${video.slug || idx}`,
         movie,
         title: cleanHtmlEntities(video.title),
-        thumbnail: video.thumbnail_url || video.poster_url || '',
+        thumbnail: proxiedLordImage(video.thumbnail_url || video.poster_url || '') || LORD_POSTER_FALLBACK_SVG,
         fallbackThumbnail:
           'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
         duration: video.duration,
@@ -20718,6 +20823,13 @@ function LordPhub4Section({
     [searchQuery, effectiveTagSlug, effectiveHas4k, orderby, page],
   )
 
+  const knownVideosRef = useRef<Map<number, Phub4Video>>(new Map())
+  if (knownVideosRef.current.size === 0) {
+    for (const item of getPhub4FallbackPool()) {
+      if (item?.id) knownVideosRef.current.set(item.id, item)
+    }
+  }
+
   const [videos, setVideos] = useState<Phub4Video[]>(() =>
     normalizePhub4PageVideos(initialData?.items || INITIAL_PHUB4_VIDEOS, {
       targetCount: PHUB4_PAGE_SIZE,
@@ -20732,6 +20844,11 @@ function LordPhub4Section({
     let active = true
     const isSearch = Boolean(searchQuery.trim())
     const fallbackPool = getPhub4FallbackPool()
+    for (const item of fallbackPool) {
+      if (item?.id) knownVideosRef.current.set(item.id, item)
+    }
+    const mergedKnownPool = Array.from(knownVideosRef.current.values())
+
     const cached = getCachedPhub4Catalog({
       query: searchQuery,
       tagSlug: effectiveTagSlug,
@@ -20742,10 +20859,13 @@ function LordPhub4Section({
     })
 
     if (cached && cached.items.length > 0) {
+      for (const item of cached.items) {
+        if (item?.id) knownVideosRef.current.set(item.id, item)
+      }
       setVideos(
         normalizePhub4PageVideos(cached.items, {
           targetCount: PHUB4_PAGE_SIZE,
-          fallbackPool,
+          fallbackPool: mergedKnownPool,
           tagSlug: effectiveTagSlug,
           has4kOnly: effectiveHas4k,
           isSearch,
@@ -20753,6 +20873,16 @@ function LordPhub4Section({
       )
       setTotalPages(cached.pagination?.total_pages || 100)
       setLoading(false)
+      setError('')
+    } else if (isSearch || selectedCategory || only4k) {
+      const localPreview = filterPhub4VideosLocally(mergedKnownPool, {
+        query: searchQuery,
+        tagSlug: effectiveTagSlug,
+        has4kOnly: effectiveHas4k,
+        orderby,
+      }).slice(0, PHUB4_PAGE_SIZE)
+      setVideos(localPreview)
+      setTotalPages(1)
       setError('')
     } else if (videos.length === 0) {
       setLoading(true)
@@ -20775,12 +20905,16 @@ function LordPhub4Section({
           Array.isArray(res.items) &&
           (res.items.length > 0 || Boolean(searchQuery.trim() || selectedCategory || only4k))
         ) {
+          for (const item of res.items) {
+            if (item?.id) knownVideosRef.current.set(item.id, item)
+          }
+          const latestKnownPool = Array.from(knownVideosRef.current.values())
           const nextItems =
             res.items.length === 0 && isSearch
               ? []
               : normalizePhub4PageVideos(res.items, {
                   targetCount: PHUB4_PAGE_SIZE,
-                  fallbackPool,
+                  fallbackPool: latestKnownPool,
                   tagSlug: effectiveTagSlug,
                   has4kOnly: effectiveHas4k,
                   isSearch,
@@ -20799,20 +20933,16 @@ function LordPhub4Section({
         }
       } catch {
         if (active) {
-          if (!isSearch) {
-            setVideos(
-              normalizePhub4PageVideos(fallbackPool, {
-                targetCount: PHUB4_PAGE_SIZE,
-                fallbackPool,
-                tagSlug: effectiveTagSlug,
-                has4kOnly: effectiveHas4k,
-                isSearch: false,
-              }),
-            )
-            setError('')
-          } else if (videos.length === 0) {
-            setError(`Failed to load ${tabDisplayName || 'Adult'} catalog. Please try again.`)
-          }
+          const latestKnownPool = Array.from(knownVideosRef.current.values())
+          const localFallback = filterPhub4VideosLocally(latestKnownPool, {
+            query: searchQuery,
+            tagSlug: effectiveTagSlug,
+            has4kOnly: effectiveHas4k,
+            orderby,
+          }).slice(0, PHUB4_PAGE_SIZE)
+          setVideos(localFallback)
+          setTotalPages(1)
+          setError('')
         }
       } finally {
         if (active) setLoading(false)
@@ -20890,7 +21020,7 @@ function LordPhub4Section({
         key: `phub4-${video.id}-${idx}`,
         movie,
         title: video.title,
-        thumbnail: video.poster?.local_url || '',
+        thumbnail: normalizeHttpsImageUrl(video.poster?.local_url || '') || LORD_POSTER_FALLBACK_SVG,
         fallbackThumbnail:
           'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80',
         duration: movie.runtime,

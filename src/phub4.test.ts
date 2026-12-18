@@ -16,6 +16,7 @@ import {
 import {
   INITIAL_PHUB4_VIDEOS,
   PHUB4_PAGE_SIZE,
+  filterPhub4VideosLocally,
   normalizePhub4PageVideos,
   phub4ToMovie,
 } from './phub4-api'
@@ -249,37 +250,42 @@ describe('PHub 4 API core, isolation, and player resolution', () => {
     expect(getPhub4SyncSnapshot().totalVideos).toBe(164400)
   })
 
-  it('keeps Lord Adult section populated at 24 cards (8 rows x 3 columns) across fallback and filtered pages', () => {
+  it('never duplicates Adult videos and filters Adult searches accurately across fallback and live pools', () => {
     expect(PHUB4_PAGE_SIZE).toBe(24)
 
-    // Fallback catalog (10 unique items) expands to 24 cards for 8 full rows
+    // Fallback catalog keeps only unique videos (never duplicates the 10 items to 24)
     const defaultPage = normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS)
-    expect(defaultPage).toHaveLength(24)
+    expect(defaultPage).toHaveLength(INITIAL_PHUB4_VIDEOS.length)
+    expect(new Set(defaultPage.map((v) => v.id)).size).toBe(defaultPage.length)
 
-    // Partial live responses also fill to 24 without duplicating when pool has more unique items
-    const partial = normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS.slice(0, 5), {
-      fallbackPool: INITIAL_PHUB4_VIDEOS,
+    // Duplicate inputs are collapsed while pulling up to 24 unique items from pool
+    const syntheticPool = Array.from({ length: 26 }, (_, i) => ({
+      ...INITIAL_PHUB4_VIDEOS[0],
+      id: 9000 + i,
+      title: `Unique Scene ${i}`,
+    }))
+    const full24 = normalizePhub4PageVideos([...syntheticPool.slice(0, 5), syntheticPool[0]], {
+      fallbackPool: syntheticPool,
     })
-    expect(partial).toHaveLength(24)
-    expect(new Set(partial.slice(0, 10).map((v) => v.id)).size).toBe(10)
+    expect(full24).toHaveLength(24)
+    expect(new Set(full24.map((v) => v.id)).size).toBe(24)
 
-    // Filtered 4K / category browse keeps matching filter items and fills to 24 cards
+    // Filtered 4K keeps only matching unique items without duplicating
     const filtered4k = normalizePhub4PageVideos([], {
       has4kOnly: true,
       fallbackPool: INITIAL_PHUB4_VIDEOS,
     })
-    expect(filtered4k).toHaveLength(24)
+    expect(filtered4k.length).toBeLessThanOrEqual(INITIAL_PHUB4_VIDEOS.length)
+    expect(new Set(filtered4k.map((v) => v.id)).size).toBe(filtered4k.length)
     expect(filtered4k.every((v) => Boolean(v.has_4k))).toBe(true)
 
-    // Explicit search queries preserve exact matches (including 0 results)
+    // Local search filters by title/actor/channel/tag cleanly
+    const actorHits = filterPhub4VideosLocally(INITIAL_PHUB4_VIDEOS, { query: 'indica' })
+    expect(actorHits.length).toBeGreaterThan(0)
+    expect(actorHits.every((v) => v.title.toLowerCase().includes('indica'))).toBe(true)
+
     expect(
-      normalizePhub4PageVideos([], { isSearch: true, fallbackPool: INITIAL_PHUB4_VIDEOS }),
+      filterPhub4VideosLocally(INITIAL_PHUB4_VIDEOS, { query: 'no_such_adult_video_xyz' }),
     ).toEqual([])
-    expect(
-      normalizePhub4PageVideos(INITIAL_PHUB4_VIDEOS.slice(0, 3), {
-        isSearch: true,
-        fallbackPool: INITIAL_PHUB4_VIDEOS,
-      }),
-    ).toHaveLength(3)
   })
 })

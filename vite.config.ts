@@ -1294,10 +1294,17 @@ function imgDevProxy(): Plugin {
         let allowed = false
         try {
           const parsed = new URL(target)
+          const host = parsed.hostname.toLowerCase()
           if (
             parsed.protocol === 'https:' &&
-            (parsed.hostname === 's4.anilist.co' ||
-              parsed.hostname.endsWith('.anilist.co'))
+            (host === 's4.anilist.co' ||
+              host.endsWith('.anilist.co') ||
+              host === 'eporner.com' ||
+              host.endsWith('.eporner.com') ||
+              host === 'upload18.cc' ||
+              host.endsWith('.upload18.cc') ||
+              host === 'pornapi.sbs' ||
+              host.endsWith('.pornapi.sbs'))
           ) {
             allowed = true
           }
@@ -1313,7 +1320,15 @@ function imgDevProxy(): Plugin {
         }
 
         try {
-          const upstream = await fetch(target)
+          const controller = new AbortController()
+          const timeoutId = setTimeout(() => controller.abort(), 3500)
+          const upstream = await fetch(target, {
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+            },
+          })
+          clearTimeout(timeoutId)
           if (!upstream.ok) {
             res.statusCode = upstream.status
             res.setHeader('Content-Type', 'application/json')
@@ -2194,6 +2209,41 @@ function epornerDevProxy(): Plugin {
   }
 }
 
+function xvidDevProxy(): Plugin {
+  return {
+    name: 'xvid-dev-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/xvid', async (req: IncomingMessage, res) => {
+        if (req.method && req.method !== 'GET') {
+          sendJson(res, 405, { success: false, error: 'Method not allowed.' })
+          return
+        }
+
+        const requestUrl = new URL(req.url ?? '/', 'http://localhost')
+        const query = new URLSearchParams(requestUrl.searchParams)
+        if (!query.has('ac')) query.set('ac', 'detail')
+        if (!query.has('at')) query.set('at', 'json')
+        if (!query.has('pagesize')) query.set('pagesize', '24')
+
+        try {
+          const controller = new AbortController()
+          const timeoutId = setTimeout(() => controller.abort(), 3500)
+          const upstreamRes = await fetch(
+            `https://xvidapi.com/api.php/provide/vod?${query.toString()}`,
+            { signal: controller.signal },
+          )
+          clearTimeout(timeoutId)
+          const data = await upstreamRes.json()
+          sendJson(res, upstreamRes.status, data)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Could not reach Xvid API.'
+          sendJson(res, 502, { success: false, error: message })
+        }
+      })
+    },
+  }
+}
+
 function adultembedDevProxy(apiKey: string): Plugin {
   return {
     name: 'adultembed-dev-proxy',
@@ -2693,6 +2743,7 @@ export default defineConfig(({ mode }) => {
       anilistDevProxy(),
       phubDevProxy(env.PHUB_API_KEY),
       epornerDevProxy(),
+      xvidDevProxy(),
       adultembedDevProxy(resolveAdultEmbedApiKey(env)),
       omdbDevProxy(createOmdbApiKeys(env)),
       tmdbDevProxy(createTmdbAuthChain(env)),

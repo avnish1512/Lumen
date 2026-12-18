@@ -234,10 +234,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     let allowed = false
     try {
       const parsed = new URL(target)
+      const host = parsed.hostname.toLowerCase()
       allowed =
         parsed.protocol === 'https:' &&
-        (parsed.hostname === 's4.anilist.co' ||
-          parsed.hostname.endsWith('.anilist.co'))
+        (host === 's4.anilist.co' ||
+          host.endsWith('.anilist.co') ||
+          host === 'eporner.com' ||
+          host.endsWith('.eporner.com') ||
+          host === 'upload18.cc' ||
+          host.endsWith('.upload18.cc') ||
+          host === 'pornapi.sbs' ||
+          host.endsWith('.pornapi.sbs'))
     } catch {
       allowed = false
     }
@@ -246,7 +253,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return
     }
     try {
-      const upstream = await fetch(target)
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 3500)
+      const upstream = await fetch(target, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        },
+      })
+      clearTimeout(timeoutId)
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: 'Image unavailable.' })
         return

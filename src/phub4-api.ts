@@ -1,4 +1,5 @@
 import { normalizeMovie, type Movie } from './omdb'
+import { normalizeHttpsImageUrl } from './posters'
 
 export type Phub4NamedSlug = {
   name: string
@@ -366,7 +367,7 @@ export function formatPhub4Duration(video: Pick<Phub4Video, 'duration_formatted'
 }
 
 export function phub4ToMovie(video: Phub4Video): Movie {
-  const posterUrl = video.poster?.local_url || ''
+  const posterUrl = normalizeHttpsImageUrl(video.poster?.local_url || '')
   const tags = (video.tags || [])
     .filter((t) => t && t.toLowerCase() !== 'hentai')
     .slice(0, 4)
@@ -474,8 +475,73 @@ export function getPhub4FallbackPool(): Phub4Video[] {
 }
 
 /**
- * Ensures the Adult section grid always renders a full 8-row page (24 cards in
- * the 3-column grid, matching the Porn section) whenever browse items exist.
+ * Filters and sorts a pool of PHub 4 videos locally (used for instant search/filter
+ * previews and as a reliable fallback when upstream search/catalog fails).
+ */
+export function filterPhub4VideosLocally(
+  pool: Phub4Video[],
+  options: {
+    query?: string
+    tagSlug?: string
+    has4kOnly?: boolean
+    orderby?: 'views' | 'release_date' | 'duration'
+  } = {},
+): Phub4Video[] {
+  const cleanQuery = (options.query || '').trim().toLowerCase()
+  const terms = cleanQuery ? cleanQuery.split(/\s+/).filter(Boolean) : []
+  const cleanTag = (options.tagSlug || '').trim().toLowerCase()
+
+  const seen = new Set<number>()
+  const filtered: Phub4Video[] = []
+  for (const item of pool) {
+    if (!item || !item.id || seen.has(item.id)) continue
+    seen.add(item.id)
+
+    if (options.has4kOnly && !item.has_4k) continue
+
+    if (cleanTag) {
+      const tagSlugs = (item.tags || []).map((t) => t.toLowerCase().replace(/\s+/g, '-'))
+      const tagNames = (item.tags || []).map((t) => t.toLowerCase())
+      if (!tagSlugs.includes(cleanTag) && !tagNames.includes(cleanTag.replace(/-/g, ' '))) {
+        continue
+      }
+    }
+
+    if (terms.length > 0) {
+      const haystack = [
+        item.title,
+        item.description,
+        item.channel?.name,
+        item.network?.name,
+        ...(item.tags || []),
+        ...(item.actors || []).map((a) => a.name),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      if (!terms.every((term) => haystack.includes(term))) {
+        continue
+      }
+    }
+
+    filtered.push(item)
+  }
+
+  const orderby = options.orderby || 'views'
+  return filtered.sort((a, b) => {
+    if (orderby === 'duration') {
+      return (b.duration_seconds || 0) - (a.duration_seconds || 0)
+    }
+    if (orderby === 'release_date') {
+      return Date.parse(b.release_date || '') - Date.parse(a.release_date || '')
+    }
+    return (b.views || 0) - (a.views || 0)
+  })
+}
+
+/**
+ * Deduplicates and orders unique Adult videos for a page (up to 24 cards =
+ * 8 rows x 3 columns when available) without ever duplicating/repeating items.
  */
 export function normalizePhub4PageVideos(
   items: Phub4Video[],
@@ -485,22 +551,24 @@ export function normalizePhub4PageVideos(
     tagSlug?: string
     has4kOnly?: boolean
     isSearch?: boolean
+    query?: string
+    orderby?: 'views' | 'release_date' | 'duration'
   } = {},
 ): Phub4Video[] {
   const targetCount = options.targetCount ?? PHUB4_PAGE_SIZE
   const base = Array.isArray(items) ? items.filter(Boolean) : []
 
-  if (options.isSearch) {
-    return base.slice(0, targetCount)
-  }
-
   const deduped: Phub4Video[] = []
   const seen = new Set<number>()
   for (const item of base) {
-    if (!seen.has(item.id)) {
+    if (item?.id && !seen.has(item.id)) {
       seen.add(item.id)
       deduped.push(item)
     }
+  }
+
+  if (options.isSearch) {
+    return deduped.slice(0, targetCount)
   }
 
   const pool =
@@ -522,39 +590,14 @@ export function normalizePhub4PageVideos(
 
     for (const candidate of pool) {
       if (deduped.length >= targetCount) break
-      if (!seen.has(candidate.id) && matchesFilters(candidate)) {
+      if (candidate?.id && !seen.has(candidate.id) && matchesFilters(candidate)) {
         seen.add(candidate.id)
         deduped.push(candidate)
       }
     }
-
-    if (deduped.length < targetCount && !cleanTag && !options.has4kOnly) {
-      for (const candidate of pool) {
-        if (deduped.length >= targetCount) break
-        if (!seen.has(candidate.id)) {
-          seen.add(candidate.id)
-          deduped.push(candidate)
-        }
-      }
-    }
   }
 
-  if (deduped.length >= targetCount) {
-    return deduped.slice(0, targetCount)
-  }
-
-  const seedList = deduped.length > 0 ? deduped : pool
-  if (seedList.length === 0) {
-    return []
-  }
-
-  const padded = [...deduped]
-  let cursor = 0
-  while (padded.length < targetCount) {
-    padded.push(seedList[cursor % seedList.length])
-    cursor += 1
-  }
-  return padded
+  return deduped.slice(0, targetCount)
 }
 
 export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4CatalogResult> {
@@ -597,7 +640,7 @@ export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4Ca
       if (cachedEtag) {
         headers['If-None-Match'] = cachedEtag
       }
-      const response = await fetch(`/api/phub4?${params.toString()}`, {
+      let response = await fetch(`/api/phub4?${params.toString()}`, {
         signal: controller.signal,
         headers,
       })
@@ -608,6 +651,23 @@ export async function fetchPhub4Catalog(query: Phub4Query = {}): Promise<Phub4Ca
           timestamp: Date.now(),
         })
         return mem.result
+      }
+      if (
+        !response.ok &&
+        typeof window !== 'undefined' &&
+        window.location?.hostname &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        const directParams = new URLSearchParams(params)
+        directParams.delete('action')
+        const directRes = await fetch(
+          `https://pornapi.sbs/wp-json/video-library/v1/videos?${directParams.toString()}`,
+          { signal: controller.signal, headers: { Accept: 'application/json' } },
+        ).catch(() => null)
+        if (directRes && directRes.ok) {
+          response = directRes
+        }
       }
       if (!response.ok) {
         throw new Error(`PHub 4 HTTP ${response.status}`)
@@ -742,24 +802,78 @@ export async function fetchPhub4ResolvedPlayer(
   }
 }
 
+function scorePhub4Relevance(
+  candidate: Movie,
+  current: Pick<Movie, 'id' | 'genres' | 'director'> & Partial<Pick<Movie, 'cast' | 'title'>>,
+): number {
+  let score = 0
+  if (current.director && candidate.director === current.director) {
+    score += 45
+  }
+  const targetGenres = new Set((current.genres || []).map((g) => g.toLowerCase()))
+  for (const g of candidate.genres || []) {
+    if (targetGenres.has(g.toLowerCase())) score += 22
+  }
+  const targetCast = new Set((current.cast || []).map((c) => c.toLowerCase()))
+  for (const c of candidate.cast || []) {
+    if (targetCast.has(c.toLowerCase())) score += 35
+  }
+  const words = (current.title || '')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 3)
+  const candTitle = (candidate.title || '').toLowerCase()
+  for (const w of words) {
+    if (candTitle.includes(w)) score += 6
+  }
+  return score
+}
+
 export async function fetchPhub4Related(
-  movie: Pick<Movie, 'id' | 'genres' | 'director'>,
-  limit = 12,
+  movie: Pick<Movie, 'id' | 'genres' | 'director'> & Partial<Pick<Movie, 'cast' | 'title'>>,
+  limit = 16,
 ): Promise<Movie[]> {
+  const cleanTargetId = String(movie.id || '').replace(/^phub4-/, '')
+  const fallbackPool = getPhub4FallbackPool().map(phub4ToMovie)
+  let liveMovies: Movie[] = []
+
   try {
-    const tag = (movie.genres || []).find((g) => g && g.toLowerCase() !== 'studio' && g !== '4K')
+    const tag = (movie.genres || []).find((g) => g && g.toLowerCase() !== 'studio' && g !== '4k')
     const catalog = await fetchPhub4Catalog({
       tagSlug: tag ? tag.toLowerCase().replace(/\s+/g, '-') : undefined,
-      perPage: limit + 2,
+      perPage: Math.max(limit + 4, PHUB4_PAGE_SIZE),
       orderby: 'views',
     })
-    return catalog.items
-      .map(phub4ToMovie)
-      .filter((m) => m.id !== movie.id)
-      .slice(0, limit)
+    if (Array.isArray(catalog.items) && catalog.items.length > 0) {
+      liveMovies = catalog.items.map(phub4ToMovie)
+    } else if (tag) {
+      const broad = await fetchPhub4Catalog({
+        perPage: Math.max(limit + 4, PHUB4_PAGE_SIZE),
+        orderby: 'views',
+      })
+      if (Array.isArray(broad.items) && broad.items.length > 0) {
+        liveMovies = broad.items.map(phub4ToMovie)
+      }
+    }
   } catch {
-    return INITIAL_PHUB4_VIDEOS.map(phub4ToMovie).filter((m) => m.id !== movie.id)
+    // fallbackPool handles offline / unauthorized catalog cleanly below
   }
+
+  const seen = new Set<string>()
+  const combined: Movie[] = []
+  for (const candidate of [...liveMovies, ...fallbackPool]) {
+    const candCleanId = String(candidate.id || '').replace(/^phub4-/, '')
+    if (!candCleanId || candCleanId === cleanTargetId || seen.has(candCleanId)) {
+      continue
+    }
+    seen.add(candCleanId)
+    combined.push(candidate)
+  }
+
+  return combined
+    .sort((a, b) => scorePhub4Relevance(b, movie) - scorePhub4Relevance(a, movie))
+    .slice(0, limit)
 }
 
 export async function syncPhub4IncrementalUpdates(

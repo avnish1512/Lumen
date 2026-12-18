@@ -38,7 +38,7 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     expect(formatYtRelativeTime(sixDaysAgo)).toBe('6d ago')
   })
 
-  it('renders YouTube grid layout across Porn, Indian, and Adult tabs without PHub 1/2/3/4 names', () => {
+  it('renders YouTube grid layout across Porn, Indian, and Adult tabs without PHub 1/2/3/4 names', async () => {
     const onPlay = vi.fn()
     const onBack = vi.fn()
     const onToggleSave = vi.fn()
@@ -116,10 +116,23 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
       />,
     )
     expect(container.querySelector('.yt-phub-container')).toBeInTheDocument()
-    // 8 rows x 3 columns = 24 cards, matching the Porn section page density
-    expect(container.querySelectorAll('.yt-home-card').length).toBe(24)
+    // Shows only unique Adult videos (zero duplicates)
+    const adultCards = Array.from(container.querySelectorAll('.yt-home-card'))
+    expect(adultCards.length).toBeGreaterThan(0)
+    const adultTitles = adultCards.map((c) => c.querySelector('.yt-home-title')?.textContent)
+    expect(new Set(adultTitles).size).toBe(adultTitles.length)
     const phub4FetchCalls = vi.mocked(fetch).mock.calls.map((args) => String(args[0]))
     expect(phub4FetchCalls.some((url) => url.includes('/api/phub4'))).toBe(true)
+
+    // Adult search filters accurately even when /api/phub4 fails
+    const searchInput = screen.getByLabelText('Search titles')
+    fireEvent.change(searchInput, { target: { value: 'indica' } })
+    const matchingCards = Array.from(container.querySelectorAll('.yt-home-card'))
+    expect(matchingCards.length).toBe(1)
+    expect(matchingCards[0].textContent?.toLowerCase()).toContain('indica')
+
+    fireEvent.change(searchInput, { target: { value: 'xyznonexistentterm999' } })
+    expect(await screen.findByText('No videos found matching your current filters.')).toBeInTheDocument()
   })
 
   it('allows changing and resetting server names inside Account Manage Streaming Servers list', () => {
@@ -512,6 +525,180 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
       />,
     )
     expect(screen.getAllByRole('radio', { name: '2Embed' }).length).toBeGreaterThan(0)
+    unmount()
+  })
+
+  it('shows section-specific related videos with ready posters on WatchScreen for Porn, Indian, and Adult', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL) => {
+        const url = String(input)
+        if (url.includes('/api/xvid') || url.includes('xvidapi.com')) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                list: [
+                  {
+                    vod_id: 901,
+                    vod_name: 'Related Porn Scene One',
+                    vod_pic: 'http://upload18.cc/video/901/poster.jpg',
+                    type_name: 'Teen',
+                    vod_play_url: 'Full$https://upload18.net/play/index/xvidapi-901',
+                  },
+                  {
+                    vod_id: 902,
+                    vod_name: 'Related Porn Scene Two',
+                    vod_pic: 'https://upload18.cc/video/902/poster.jpg',
+                    type_name: 'Teen',
+                    vod_play_url: 'Full$https://upload18.net/play/index/xvidapi-902',
+                  },
+                ],
+              }),
+          })
+        }
+        if (url.includes('/api/eporner') || url.includes('eporner.com')) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                videos: [
+                  {
+                    id: 'ind991',
+                    title: 'Desi Indian Related Video One',
+                    keywords: 'Indian, Desi',
+                    length_min: '12:10',
+                    views: 15000,
+                    embed: 'https://www.eporner.com/embed/ind991/',
+                    default_thumb: {
+                      size: 'big',
+                      width: 640,
+                      height: 360,
+                      src: 'https://static-ca-cdn.eporner.com/thumbs/ind991.jpg',
+                    },
+                  },
+                ],
+              }),
+          })
+        }
+        return Promise.resolve({
+          ok: false,
+          json: () => Promise.resolve({}),
+        })
+      }),
+    )
+
+    const baseWatchProps = {
+      relatedMovies: [],
+      isSaved: false,
+      isLiked: false,
+      streamLoading: false,
+      streamError: '',
+      streamSandboxEnabled: false,
+      onBack: vi.fn(),
+      onSave: vi.fn(),
+      onToggleLike: vi.fn(),
+      onStartWatching: vi.fn(),
+      onUpdateProgress: vi.fn(),
+      onStreamSandboxChange: vi.fn(),
+      onStreamProviderChange: vi.fn(),
+    }
+
+    // 1. Porn (phub2)
+    const pornMovie = {
+      id: 'phub2-73341265',
+      rank: 0,
+      title: 'Porn Feature Title',
+      logoTitle: 'HD',
+      label: 'PHub 2',
+      type: 'PHub Video',
+      genres: ['Teen'],
+      year: '2026',
+      runtime: '18:31',
+      rating: '★ 4.9',
+      maturity: '18+',
+      progress: 0,
+      hero: 'https://upload18.cc/video/73341265/poster.jpg',
+      poster: 'https://upload18.cc/video/73341265/poster.jpg',
+      still: 'https://upload18.cc/video/73341265/poster.jpg',
+      synopsis: 'Porn synopsis',
+      cast: ['Andrea'],
+      director: 'PHub 2',
+      awards: 'HD',
+      boxOffice: '',
+      ratings: [],
+      embedUrl: 'https://upload18.net/play/index/xvidapi-73341265',
+      hentaiSlug: 'phub2-73341265',
+    }
+
+    const { container, rerender, unmount } = render(
+      <WatchScreen {...baseWatchProps} movie={pornMovie} streamProvider="upload18" />,
+    )
+
+    expect(await screen.findByText('Related Porn Scene One')).toBeInTheDocument()
+    const pornMore = container.querySelector('.watch-phub-more-section')
+    expect(pornMore).toBeInTheDocument()
+    const pornThumb = pornMore?.querySelector('.yt-home-thumb-wrap img') as HTMLImageElement
+    expect(pornThumb).toHaveAttribute('loading', 'eager')
+    expect(pornThumb.getAttribute('src')).toMatch(/^https:\/\//)
+
+    // 2. Indian (phub3) -> routes Eporner thumbnails through /api/img and triggers Indian-scoped lookup
+    const indianMovie = {
+      ...pornMovie,
+      id: 'phub3-cur1',
+      label: 'PHub 3',
+      type: 'PHub 3 Video',
+      genres: ['Indian'],
+      cast: [],
+      director: 'Eporner',
+      embedUrl: 'https://www.eporner.com/embed/cur1/',
+      hentaiSlug: 'phub3-cur1',
+    }
+
+    rerender(
+      <WatchScreen {...baseWatchProps} movie={indianMovie} streamProvider="eporner" />,
+    )
+
+    expect(await screen.findByText('Desi Indian Related Video One')).toBeInTheDocument()
+    const indianMore = container.querySelector('.watch-phub-more-section')
+    const indianThumb = indianMore?.querySelector('.yt-home-thumb-wrap img') as HTMLImageElement
+    expect(indianThumb.getAttribute('src')).toContain('/api/img?url=')
+    expect(indianThumb).toHaveAttribute('loading', 'eager')
+
+    // Poster recovers to inline SVG fallback on error (never blank)
+    fireEvent.error(indianThumb)
+    expect(indianThumb.getAttribute('src')).toContain('data:image/svg+xml')
+
+    // 3. Adult (phub4) -> shows Adult related videos (never short-circuited by previous liveRelated)
+    const adultMovie = {
+      ...pornMovie,
+      id: 'phub4-135569',
+      label: 'PHub 4',
+      type: 'PHub 4 Video',
+      genres: ['Big Tits', 'Brunette'],
+      cast: ['Indica Marie'],
+      director: 'My Pervy Family',
+      embedUrl: 'https://pornapi.sbs/?vl_embed=135569',
+      hentaiSlug: 'phub4-135569',
+      poster: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93822987.jpg',
+      still: 'https://pornapi.sbs/wp-content/uploads/vl-posters/v93822987.jpg',
+    }
+
+    rerender(
+      <WatchScreen {...baseWatchProps} movie={adultMovie} streamProvider="phub4" />,
+    )
+
+    const adultMore = container.querySelector('.watch-phub-more-section')
+    expect(adultMore).toBeInTheDocument()
+    const adultCards = adultMore?.querySelectorAll('.yt-home-card') ?? []
+    expect(adultCards.length).toBe(9)
+    expect(
+      screen.queryByText('Desi Indian Related Video One'),
+    ).not.toBeInTheDocument()
+    const adultThumb = adultMore?.querySelector('.yt-home-thumb-wrap img') as HTMLImageElement
+    expect(adultThumb).toHaveAttribute('loading', 'eager')
+    expect(adultThumb.getAttribute('src')).toContain('https://pornapi.sbs/')
+
     unmount()
   })
 })

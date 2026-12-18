@@ -57,6 +57,61 @@ export function proxiedAnimeImage(url: string): string {
   return url
 }
 
+export function normalizeHttpsImageUrl(url?: string | null): string {
+  const raw = (url || '').trim()
+  if (!raw) return ''
+  if (raw.startsWith('//')) return `https:${raw}`
+  if (raw.startsWith('http://')) return `https://${raw.slice('http://'.length)}`
+  return raw
+}
+
+export function isLordProxyImageHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return (
+    host === 'eporner.com' ||
+    host.endsWith('.eporner.com') ||
+    host === 'upload18.cc' ||
+    host.endsWith('.upload18.cc') ||
+    host === 'pornapi.sbs' ||
+    host.endsWith('.pornapi.sbs')
+  )
+}
+
+export function proxiedLordImage(url?: string | null, forceProxy = false): string {
+  const normalized = normalizeHttpsImageUrl(url)
+  if (!normalized || normalized.startsWith('/api/img?') || normalized.startsWith('data:')) {
+    return normalized
+  }
+  try {
+    const parsed = new URL(normalized)
+    if (parsed.protocol !== 'https:') return normalized
+    const host = parsed.hostname.toLowerCase()
+    if (
+      host === 'eporner.com' ||
+      host.endsWith('.eporner.com') ||
+      (forceProxy && isLordProxyImageHost(host))
+    ) {
+      return `/api/img?url=${encodeURIComponent(normalized)}`
+    }
+  } catch {
+    return normalized
+  }
+  return normalized
+}
+
+export const LORD_POSTER_FALLBACK_SVG =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">' +
+      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0%" stop-color="#18181b"/><stop offset="100%" stop-color="#27272a"/>' +
+      '</linearGradient></defs>' +
+      '<rect width="640" height="360" fill="url(#g)"/>' +
+      '<circle cx="320" cy="180" r="36" fill="rgba(255,255,255,0.14)"/>' +
+      '<polygon points="310,164 310,196 338,180" fill="rgba(255,255,255,0.72)"/>' +
+      '</svg>',
+  )
+
 // ============================================================================
 // Anime Alternative Posters & TMDB English Artwork Resolver
 // ============================================================================
