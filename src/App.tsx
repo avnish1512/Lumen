@@ -386,6 +386,7 @@ const ANIME_ONLY_PROVIDER_IDS = new Set([
   'vidora',
   'vidbolt',
   'embedheaven',
+  'cinezo',
   'nhdapi',
   'yenime',
   '2embed',
@@ -415,7 +416,7 @@ function buildMovieSmartServerCandidates(
     if (isAnimeMovie) {
       return movie.tmdbId ? true : isAnimeProv
     }
-    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven'
+    return !isAnimeProv || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven' || provider.id === 'cinezo'
   })
 
   const ordered = preferredProviderId
@@ -882,6 +883,7 @@ function isStreamProvider(value: string | null): value is StreamProvider {
     value === 'vidora' ||
     value === 'vidbolt' ||
     value === 'embedheaven' ||
+    value === 'cinezo' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -10256,9 +10258,9 @@ export function WatchScreen({
   }, [movie.id])
 
   const isAdmin = isMainAccount(currentUser?.email || currentUserEmail)
-  const animeProviderIds: StreamProvider[] = ['vidora', 'vidbolt', 'embedheaven', 'nhdapi', 'yenime', '2embed', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
+  const animeProviderIds: StreamProvider[] = ['vidora', 'vidbolt', 'embedheaven', 'cinezo', 'nhdapi', 'yenime', '2embed', 'clickhost', 'megaplay', 'megabuzz', 'megavid']
   const mainstreamProviders: StreamProvider[] = [
-    'bingeapi', 'vidsrcsh', 'vidora', 'vidbolt', 'embedheaven', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
+    'bingeapi', 'vidsrcsh', 'vidora', 'vidbolt', 'embedheaven', 'cinezo', 'rivestream', 'vidrift', 'vidcore', 'embedwave', 'vsembed', 'vidsrcbuzz',
     'cinesrc', 'autoembed', 'primesrc', 'embedmaster'
   ]
   const disabledList = disabledServers || []
@@ -10302,7 +10304,7 @@ export function WatchScreen({
                       : (starProvider && animeProviderIds.includes(starProvider))
                         ? starProvider
                         : enabledAnimeFallback
-                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'vidbolt' || chosenProvider === 'embedheaven' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
+                  : (!animeProviderIds.includes(chosenProvider) || chosenProvider === 'bingeapi' || chosenProvider === 'vidsrcsh' || chosenProvider === 'vidora' || chosenProvider === 'vidbolt' || chosenProvider === 'embedheaven' || chosenProvider === 'cinezo' || chosenProvider === 'rivestream' || chosenProvider === 'vidrift' || chosenProvider === 'nhdapi' || chosenProvider === 'cinesrc' || chosenProvider === 'vidcore' || chosenProvider === 'autoembed' || chosenProvider === 'vsembed' || chosenProvider === 'vidsrcbuzz' || chosenProvider === 'embedwave')
                     ? chosenProvider
                     : (starProvider && !animeProviderIds.includes(starProvider))
                       ? starProvider
@@ -11003,12 +11005,18 @@ export function WatchScreen({
         const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
         if (!data || typeof data !== 'object') return
 
+        const isCinezoProgress = data.type === 'WATCH_PROGRESS'
+        if (isCinezoProgress && event.origin && event.origin !== 'https://player.cinezo.live') {
+          return
+        }
+
+        const payload = isCinezoProgress && data.data && typeof data.data === 'object' ? data.data : undefined
         const bingeTime = data.source === 'bingeapi_player' && (data.event === 'time' || data.event === 'seek')
           ? data.info
           : undefined
-        const time = Number(bingeTime ?? data.currentTime ?? data.time ?? data.progress ?? data.data?.player_progress ?? data.data?.currentTime ?? data.data?.time)
-        const dur = Number(data.duration ?? data.total ?? data.data?.player_duration ?? data.data?.duration)
-        const eventType = String(data.data?.player_status ?? data.event ?? data.type ?? data.action ?? '').toLowerCase()
+        const time = Number(bingeTime ?? payload?.currentTime ?? data.currentTime ?? data.time ?? data.progress ?? data.data?.player_progress ?? data.data?.currentTime ?? data.data?.time)
+        const dur = Number(payload?.duration ?? data.duration ?? data.total ?? data.data?.player_duration ?? data.data?.duration)
+        const eventType = String(payload?.eventType ?? data.data?.player_status ?? data.event ?? data.type ?? data.action ?? '').toLowerCase()
 
         if (!isNaN(time) && time >= 0) {
           currentTimeRef.current = Math.floor(time)
@@ -11017,11 +11025,37 @@ export function WatchScreen({
           durationRef.current = Math.floor(dur)
         }
 
+        if (isCinezoProgress && payload && !isNaN(time) && time >= 0) {
+          const mediaKey = payload.mediaId
+            ? String(payload.mediaId)
+            : `${isSeries ? 'show' : 'movie'}_${movie.tmdbId ?? movie.anilistId ?? movie.id}`
+          try {
+            window.localStorage.setItem(
+              `progress_${mediaKey}`,
+              JSON.stringify({
+                currentTime: time,
+                duration: !isNaN(dur) && dur > 0 ? dur : durationRef.current,
+                lastWatched: Date.now(),
+                eventType: payload.eventType ?? eventType,
+                mediaType: isSeries ? 'tv' : 'movie',
+                title: movie.title,
+                ...(isSeries ? { season, episode } : {}),
+                ...(!isNaN(dur) && dur > 0
+                  ? { watched_percentage: Math.min(100, Number(((time / dur) * 100).toFixed(1))) }
+                  : {}),
+              }),
+            )
+          } catch { }
+        }
+
         if (eventType.includes('pause')) {
           isPlayingRef.current = false
           reportProgress(false, true)
-        } else if (eventType.includes('play')) {
+        } else if (eventType.includes('play') || (isCinezoProgress && !isNaN(time) && time >= 0)) {
           isPlayingRef.current = true
+          if (isCinezoProgress) {
+            reportProgress(false, false)
+          }
         } else if (eventType.includes('end') || eventType.includes('finish') || eventType.includes('complete')) {
           isPlayingRef.current = false
           reportProgress(true, true)
@@ -11033,7 +11067,7 @@ export function WatchScreen({
     return () => {
       window.removeEventListener('message', handleMessage)
     }
-  }, [reportProgress])
+  }, [reportProgress, isSeries, movie.tmdbId, movie.anilistId, movie.id, movie.title, season, episode])
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -12393,7 +12427,7 @@ export function WatchScreen({
                       return false
                     }
                     const isAnimeProvider = animeProviderIds.includes(provider.id)
-                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven')
+                    return isAnimeMovie ? (movie.tmdbId ? true : isAnimeProvider) : (!isAnimeProvider || provider.id === 'nhdapi' || provider.id === 'vidora' || provider.id === 'vidbolt' || provider.id === 'embedheaven' || provider.id === 'cinezo')
                   })
 
     const filteredOptions = getOrderedServerOptions(rawFilteredOptions, serverOrder)

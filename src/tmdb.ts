@@ -15,6 +15,7 @@ export type StreamProvider =
   | 'vidora'
   | 'vidbolt'
   | 'embedheaven'
+  | 'cinezo'
   | 'rivestream'
   | 'vidrift'
   | 'primesrc'
@@ -49,6 +50,7 @@ export function isStreamProvider(value: string | null | undefined): value is Str
     value === 'vidora' ||
     value === 'vidbolt' ||
     value === 'embedheaven' ||
+    value === 'cinezo' ||
     value === 'rivestream' ||
     value === 'vidrift' ||
     value === 'cinesrc' ||
@@ -195,6 +197,12 @@ export const streamProviderOptions: StreamProviderOption[] = [
     id: 'embedheaven',
     name: 'EmbedHeaven',
     logo: 'EH',
+    description: 'Movies, TV & Anime',
+  },
+  {
+    id: 'cinezo',
+    name: 'Cinezo',
+    logo: 'CZ',
     description: 'Movies, TV & Anime',
   },
   {
@@ -1192,6 +1200,110 @@ export function buildEmbedHeavenUrl(movie: Movie): string {
   return ''
 }
 
+export type CinezoOptions = {
+  primaryColor?: string
+  secondaryColor?: string
+  iconColor?: string
+  autoplay?: boolean
+  poster?: boolean
+  chromecast?: boolean
+  servericon?: boolean
+  setting?: boolean
+  pip?: boolean
+  font?: string
+  fontColor?: string
+  fontSize?: number
+  opacity?: number
+  logoUrl?: string
+  server?: string
+}
+
+function buildCinezoQueryParams(options?: CinezoOptions, isAnimeDub = false): string {
+  const cleanHex = (value: string) => value.trim().replace(/^#/, '')
+  const params = new URLSearchParams({
+    primarycolor: cleanHex(options?.primaryColor ?? streamTheme),
+    secondarycolor: cleanHex(options?.secondaryColor ?? 'c49de8'),
+    iconcolor: cleanHex(options?.iconColor ?? 'ffffff'),
+    autoplay: String(options?.autoplay ?? true),
+    poster: String(options?.poster ?? true),
+    chromecast: String(options?.chromecast ?? true),
+    servericon: String(options?.servericon ?? true),
+    setting: String(options?.setting ?? true),
+    pip: String(options?.pip ?? true),
+  })
+
+  if (isAnimeDub) {
+    params.set('dub', 'true')
+  }
+  if (options?.font?.trim()) {
+    params.set('font', options.font.trim())
+  }
+  if (options?.fontColor?.trim()) {
+    params.set('fontcolor', cleanHex(options.fontColor))
+  }
+  if (typeof options?.fontSize === 'number' && Number.isFinite(options.fontSize) && options.fontSize > 0) {
+    params.set('fontsize', String(options.fontSize))
+  }
+  if (typeof options?.opacity === 'number' && Number.isFinite(options.opacity)) {
+    const clampedOpacity = Math.min(1, Math.max(0, options.opacity))
+    params.set('opacity', String(clampedOpacity))
+  }
+  if (options?.logoUrl?.trim()) {
+    params.set('logourl', options.logoUrl.trim())
+  }
+  if (options?.server?.trim()) {
+    params.set('server', options.server.trim())
+  }
+
+  return params.toString()
+}
+
+export function buildCinezoUrl(movie: Movie, options?: CinezoOptions): string {
+  const episode = Math.max(1, movie.streamEpisode ?? 1)
+  const anilistId =
+    movie.anilistId ??
+    (movie.id && movie.id.startsWith('anilist-')
+      ? Number(movie.id.replace('anilist-', ''))
+      : movie.id && movie.id.startsWith('al-')
+        ? Number(movie.id.replace('al-', ''))
+        : undefined)
+
+  if ((movie.isAnime || movie.anilistId || movie.id?.startsWith('anilist-') || movie.id?.startsWith('al-')) && anilistId && !isNaN(anilistId)) {
+    const query = buildCinezoQueryParams(options, movie.streamLanguage === 'dub')
+    return `https://player.cinezo.live/embed/anime/${encodeURIComponent(anilistId)}/${episode}?${query}`
+  }
+
+  const idMatch = movie.id?.match(/^(?:tmdb-(?:movie|tv)-|movie-|tv-)?(\d+)$/i)
+  const parsedFromId = idMatch ? Number(idMatch[1]) : undefined
+  const tmdbId =
+    movie.tmdbId ??
+    (parsedFromId && Number.isFinite(parsedFromId) && parsedFromId > 0
+      ? parsedFromId
+      : undefined)
+  if (!tmdbId || isNaN(tmdbId)) {
+    return ''
+  }
+
+  const isExplicitMovie =
+    movie.tmdbType === 'movie' ||
+    /^(?:tmdb-)?movie-\d+$/i.test(movie.id || '')
+  const isTv =
+    movie.tmdbType === 'tv' ||
+    movie.type === 'series' ||
+    movie.type === 'Series' ||
+    /^(?:tmdb-)?tv-\d+$/i.test(movie.id || '') ||
+    (!isExplicitMovie && typeof movie.streamSeason === 'number')
+
+  const query = buildCinezoQueryParams(options)
+
+  if (isTv) {
+    const season = Math.max(1, movie.streamSeason ?? 1)
+    return `https://player.cinezo.live/embed/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}?${query}`
+  }
+
+  return `https://player.cinezo.live/embed/movie/${encodeURIComponent(tmdbId)}?${query}`
+}
+
 export function buildClickHostUrl(movie: Movie): string {
   const identifier = movie.tmdbId
     ? String(movie.tmdbId)
@@ -1621,6 +1733,10 @@ export function buildStreamUrl(
 
   if (provider === 'embedheaven') {
     return buildEmbedHeavenUrl(movie)
+  }
+
+  if (provider === 'cinezo') {
+    return buildCinezoUrl(movie)
   }
 
   if (provider === 'rivestream') {

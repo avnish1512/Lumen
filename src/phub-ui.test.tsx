@@ -843,4 +843,97 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     expect(iframe().getAttribute('src')).toBe('https://embedwave.cc/embed/movie/533535?autoplay=1')
     unmount()
   })
+
+  it('tracks Cinezo WATCH_PROGRESS messages from player.cinezo.live and ignores spoofed origins', () => {
+    window.localStorage.removeItem('progress_movie_12345')
+    const onUpdateProgress = vi.fn()
+    const movie = {
+      id: 'movie-12345',
+      tmdbId: 12345,
+      tmdbType: 'movie' as const,
+      rank: 1,
+      title: 'The Dark Knight',
+      logoTitle: 'The Dark Knight',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Action'],
+      year: '2008',
+      runtime: '152 min',
+      rating: '9.0',
+      maturity: 'PG-13',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Test movie',
+      cast: [],
+      director: 'Christopher Nolan',
+      awards: 'N/A',
+      boxOffice: 'N/A',
+      ratings: [],
+    }
+
+    const { unmount } = render(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="cinezo"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={onUpdateProgress}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+      />,
+    )
+
+    onUpdateProgress.mockClear()
+
+    // Untrusted origin should be ignored
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'https://evil.example.com',
+        data: {
+          type: 'WATCH_PROGRESS',
+          data: { mediaId: 'movie_12345', eventType: 'pause', currentTime: 999, duration: 7200 },
+        },
+      }),
+    )
+    expect(window.localStorage.getItem('progress_movie_12345')).toBeNull()
+    expect(onUpdateProgress).not.toHaveBeenCalled()
+
+    // Trusted Cinezo origin updates localStorage and triggers Lumen progress sync
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: 'https://player.cinezo.live',
+        data: {
+          type: 'WATCH_PROGRESS',
+          data: { mediaId: 'movie_12345', eventType: 'pause', currentTime: 1247.5, duration: 7200 },
+        },
+      }),
+    )
+
+    const stored = JSON.parse(window.localStorage.getItem('progress_movie_12345') || '{}')
+    expect(stored.currentTime).toBe(1247.5)
+    expect(stored.duration).toBe(7200)
+    expect(stored.eventType).toBe('pause')
+    expect(stored.watched_percentage).toBe(17.3)
+    expect(onUpdateProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'movie-12345' }),
+      1247,
+      7200,
+      false,
+      false,
+    )
+    unmount()
+  })
 })

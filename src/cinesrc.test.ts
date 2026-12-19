@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   build2EmbedAnimeUrl,
   buildBingeApiUrl,
+  buildCinezoUrl,
   buildEmbedHeavenUrl,
   buildRivestreamUrl,
   buildStreamUrl,
@@ -459,6 +460,109 @@ describe('CineSrc server integration', () => {
     expect(buildStreamUrl(tv, 'embedheaven')).toBe('https://player.embedheaven.st/tv/108978/1/1')
     expect(buildStreamUrl(anime, 'embedheaven')).toBe('https://player.embedheaven.st/anime/21/1')
     expect(buildStreamUrl(legacyImdb, 'embedheaven')).toBe('https://player.embedheaven.st/embed?id=tt0137523&type=movie')
+  })
+
+  it('includes Cinezo in streamProviderOptions and builds movie, TV, and anime sub/dub URLs', () => {
+    expect(isStreamProvider('cinezo')).toBe(true)
+    const option = streamProviderOptions.find((p) => p.id === 'cinezo')
+    expect(option).toBeDefined()
+    expect(option?.name).toBe('Cinezo')
+    expect(option?.logo).toBe('CZ')
+
+    const movie: Movie = {
+      id: 'movie-550',
+      tmdbId: 550,
+      tmdbType: 'movie',
+      rank: 1,
+      title: 'Fight Club',
+      logoTitle: 'Fight Club',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Drama'],
+      year: '1999',
+      runtime: '139 min',
+      rating: '8.8',
+      maturity: 'R',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Movie synopsis',
+      cast: [],
+      director: 'David Fincher',
+      awards: '',
+      boxOffice: '',
+      ratings: [],
+    }
+    const tv: Movie = {
+      ...movie,
+      id: 'tv-1399',
+      tmdbId: 1399,
+      tmdbType: 'tv',
+      type: 'Series',
+      streamSeason: 1,
+      streamEpisode: 1,
+    }
+    const animeSub: Movie = {
+      ...movie,
+      id: 'anilist-16498',
+      tmdbId: undefined,
+      anilistId: 16498,
+      isAnime: true,
+      streamEpisode: 4,
+      streamLanguage: 'sub',
+    }
+    const animeDub: Movie = {
+      ...animeSub,
+      streamLanguage: 'dub',
+    }
+
+    const movieUrl = new URL(buildCinezoUrl(movie))
+    expect(movieUrl.origin + movieUrl.pathname).toBe('https://player.cinezo.live/embed/movie/550')
+    expect(movieUrl.searchParams.get('primarycolor')).toBe('47A8FF')
+    expect(movieUrl.searchParams.get('secondarycolor')).toBe('c49de8')
+    expect(movieUrl.searchParams.get('iconcolor')).toBe('ffffff')
+    expect(movieUrl.searchParams.get('autoplay')).toBe('true')
+    expect(movieUrl.searchParams.get('poster')).toBe('true')
+    expect(movieUrl.searchParams.get('chromecast')).toBe('true')
+    expect(movieUrl.searchParams.get('servericon')).toBe('true')
+    expect(movieUrl.searchParams.get('setting')).toBe('true')
+    expect(movieUrl.searchParams.get('pip')).toBe('true')
+
+    expect(buildStreamUrl(movie, 'cinezo')).toBe(movieUrl.toString())
+
+    const tvUrl = new URL(buildStreamUrl(tv, 'cinezo'))
+    expect(tvUrl.origin + tvUrl.pathname).toBe('https://player.cinezo.live/embed/tv/1399/1/1')
+
+    const animeSubUrl = new URL(buildStreamUrl(animeSub, 'cinezo'))
+    expect(animeSubUrl.origin + animeSubUrl.pathname).toBe('https://player.cinezo.live/embed/anime/16498/4')
+    expect(animeSubUrl.searchParams.get('dub')).toBeNull()
+
+    const animeDubUrl = new URL(buildStreamUrl(animeDub, 'cinezo'))
+    expect(animeDubUrl.origin + animeDubUrl.pathname).toBe('https://player.cinezo.live/embed/anime/16498/4')
+    expect(animeDubUrl.searchParams.get('dub')).toBe('true')
+
+    const al21Url = new URL(buildCinezoUrl({ ...animeSub, id: 'al-21', anilistId: undefined, streamEpisode: 0 }))
+    expect(al21Url.origin + al21Url.pathname).toBe('https://player.cinezo.live/embed/anime/21/1')
+
+    const customUrl = new URL(
+      buildCinezoUrl(movie, {
+        primaryColor: '#e8b86d',
+        font: 'Roboto',
+        fontColor: '#e8b86d',
+        fontSize: 20,
+        opacity: 0.8,
+        logoUrl: 'https://example.com/logo.png',
+        server: 'hindi',
+      }),
+    )
+    expect(customUrl.searchParams.get('primarycolor')).toBe('e8b86d')
+    expect(customUrl.searchParams.get('font')).toBe('Roboto')
+    expect(customUrl.searchParams.get('fontcolor')).toBe('e8b86d')
+    expect(customUrl.searchParams.get('fontsize')).toBe('20')
+    expect(customUrl.searchParams.get('opacity')).toBe('0.8')
+    expect(customUrl.searchParams.get('logourl')).toBe('https://example.com/logo.png')
+    expect(customUrl.searchParams.get('server')).toBe('hindi')
   })
 
   it('includes Rivestream in streamProviderOptions and builds movie/TV embed URLs', () => {
