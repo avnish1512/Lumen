@@ -139,4 +139,48 @@ describe('search back navigation preserves results without re-searching', () => 
       { timeout: 3000 },
     )
   })
+
+  it('expands the navbar search button inline with a live dropdown instead of navigating to the search page', async () => {
+    seedSignedInUser()
+    window.location.hash = '#home'
+
+    const { container } = render(<App />)
+
+    const searchBtn = await waitFor(() => {
+      const btn = container.querySelector('.apple-nav-search-trigger') as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(searchBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(searchBtn)
+    expect(searchBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(window.location.hash).not.toBe('#search')
+
+    const dropdown = await screen.findByRole('listbox', { name: 'Search results' })
+    expect(dropdown).toBeInTheDocument()
+
+    const inlineInput = screen.getByLabelText('Search movies, TV, anime...')
+    fireEvent.change(inlineInput, { target: { value: 'Quantum Horizon' } })
+
+    await waitFor(
+      () => {
+        expect(searchCallCount).toBe(1)
+        expect(screen.getByRole('option', { name: /Quantum Horizon/i })).toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument()
+    expect(searchBtn).toHaveAttribute('aria-expanded', 'false')
+
+    // Re-open and click the dropdown item to open DetailScreen directly
+    fireEvent.click(searchBtn)
+    const option = await screen.findByRole('option', { name: /Quantum Horizon/i })
+    fireEvent.click(option)
+
+    expect(await screen.findByTitle('Back')).toBeInTheDocument()
+    expect(screen.queryByRole('listbox', { name: 'Search results' })).not.toBeInTheDocument()
+  })
 })

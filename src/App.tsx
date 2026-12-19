@@ -7419,6 +7419,27 @@ function App() {
           invites={incomingInvites}
           onAcceptInvite={(invite) => void acceptInviteAndWatch(invite)}
           onDismissInvite={dismissInvite}
+          searchQuery={searchQuery}
+          searchResults={searchResults}
+          searchLoading={searchLoading}
+          searchError={searchError}
+          searchRecommendations={
+            designMode === 'netflix'
+              ? searchMode === 'drama'
+                ? dramaList.length
+                  ? dramaList.slice(0, 8)
+                  : searchRecommendations.slice(0, 8)
+                : anime.length
+                  ? anime.slice(0, 8)
+                  : searchRecommendations.slice(0, 8)
+              : searchRecommendations.slice(0, 8)
+          }
+          searchMode={searchMode}
+          lastSearchKey={lastSearchKey}
+          onSearchQueryChange={setSearchQuery}
+          onSearchExecute={performSearch}
+          onSearchClear={handleClearSearch}
+          onSearchModeChange={setSearchMode}
         />
       )}
 
@@ -21493,6 +21514,17 @@ function DesktopNav({
   invites,
   onAcceptInvite,
   onDismissInvite,
+  searchQuery = '',
+  searchResults = [],
+  searchLoading = false,
+  searchError = '',
+  searchRecommendations = [],
+  searchMode = 'anime',
+  lastSearchKey = '',
+  onSearchQueryChange,
+  onSearchExecute,
+  onSearchClear,
+  onSearchModeChange,
 }: {
   active: PrimaryTab
   onHome: () => void
@@ -21520,7 +21552,196 @@ function DesktopNav({
   invites: WatchParty[]
   onAcceptInvite: (invite: WatchParty) => void
   onDismissInvite: (invite: WatchParty) => void
+  searchQuery?: string
+  searchResults?: Movie[]
+  searchLoading?: boolean
+  searchError?: string
+  searchRecommendations?: Movie[]
+  searchMode?: 'anime' | 'drama'
+  lastSearchKey?: string
+  onSearchQueryChange?: (query: string) => void
+  onSearchExecute?: (query: string) => void
+  onSearchClear?: () => void
+  onSearchModeChange?: (mode: 'anime' | 'drama') => void
 }) {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchWrapRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const onSearchExecuteRef = useRef(onSearchExecute)
+  const onSearchClearRef = useRef(onSearchClear)
+  const hasClearableRef = useRef(false)
+  hasClearableRef.current = searchResults.length > 0 || Boolean(searchError) || lastSearchKey !== ''
+
+  useEffect(() => {
+    onSearchExecuteRef.current = onSearchExecute
+    onSearchClearRef.current = onSearchClear
+  }, [onSearchExecute, onSearchClear])
+
+  useEffect(() => {
+    if (!searchOpen) return
+    const focusTimer = window.setTimeout(() => {
+      searchInputRef.current?.focus()
+    }, 60)
+    const handlePointerDown = (event: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(event.target as Node)) {
+        setSearchOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSearchOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.clearTimeout(focusTimer)
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!searchOpen) return
+    const trimmed = searchQuery.trim()
+    if (!trimmed) {
+      if (hasClearableRef.current) {
+        onSearchClearRef.current?.()
+      }
+      return
+    }
+    const currentKey = `${designMode}::${designMode === 'netflix' ? searchMode : 'all'}::${trimmed}`
+    if (currentKey === lastSearchKey) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      onSearchExecuteRef.current?.(trimmed)
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [searchOpen, searchQuery, designMode, searchMode, lastSearchKey])
+
+  const trimmedSearchQuery = searchQuery.trim()
+  const dropdownItems = trimmedSearchQuery ? searchResults : searchRecommendations
+
+  const handleToggleSearch = () => {
+    if (onSearchQueryChange) {
+      setSearchOpen((prev) => !prev)
+    } else {
+      onSearch()
+    }
+  }
+
+  const handleSelectSearchItem = (movie: Movie) => {
+    setSearchOpen(false)
+    onOpenDetail(movie)
+  }
+
+  const handleSearchFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (trimmedSearchQuery) {
+      onSearchExecute?.(trimmedSearchQuery)
+    }
+  }
+
+  const renderSearchDropdown = (variant: 'apple' | 'netflix') => {
+    if (!searchOpen) return null
+    return (
+      <div
+        className={`nav-search-dropdown nav-search-dropdown-${variant}`}
+        role="listbox"
+        aria-label="Search results"
+      >
+        {variant === 'netflix' && onSearchModeChange && (
+          <div className="nav-search-mode-row" role="group" aria-label="Search type">
+            <button
+              type="button"
+              className={searchMode === 'anime' ? 'active' : ''}
+              aria-pressed={searchMode === 'anime'}
+              onClick={() => onSearchModeChange('anime')}
+            >
+              Anime
+            </button>
+            <button
+              type="button"
+              className={searchMode === 'drama' ? 'active' : ''}
+              aria-pressed={searchMode === 'drama'}
+              onClick={() => onSearchModeChange('drama')}
+            >
+              Drama
+            </button>
+          </div>
+        )}
+        <div className="nav-search-dropdown-header">
+          <span>
+            {trimmedSearchQuery
+              ? searchLoading
+                ? 'Searching...'
+                : `Results for "${trimmedSearchQuery}"`
+              : variant === 'netflix'
+                ? `Recommended ${searchMode === 'drama' ? 'Dramas' : 'Anime'}`
+                : 'Popular Searches'}
+          </span>
+          {trimmedSearchQuery && (
+            <button
+              type="button"
+              className="nav-search-clear-link"
+              onClick={() => {
+                onSearchClear?.()
+                searchInputRef.current?.focus()
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {searchLoading && dropdownItems.length === 0 ? (
+          <div className="nav-search-empty">
+            <LoaderCircle size={18} className="spin-icon" />
+            <span>Searching titles...</span>
+          </div>
+        ) : searchError && trimmedSearchQuery && dropdownItems.length === 0 ? (
+          <div className="nav-search-empty">
+            <span>{searchError}</span>
+          </div>
+        ) : dropdownItems.length === 0 ? (
+          <div className="nav-search-empty">
+            <span>{trimmedSearchQuery ? 'No matching titles found.' : 'Start typing to search titles.'}</span>
+          </div>
+        ) : (
+          <div className="nav-search-list">
+            {dropdownItems.slice(0, 10).map((movie) => (
+              <button
+                key={movie.id}
+                type="button"
+                role="option"
+                aria-selected="false"
+                className="nav-search-item"
+                onClick={() => handleSelectSearchItem(movie)}
+              >
+                <img
+                  src={movie.poster || movie.still || fallbackPosterForRank(movie.rank)}
+                  alt={movie.title}
+                  onError={(event) => {
+                    event.currentTarget.src = fallbackPosterForRank(movie.rank)
+                  }}
+                />
+                <span className="nav-search-item-meta">
+                  <strong>{movie.title}</strong>
+                  <small>
+                    {[movie.type, movie.year && movie.year !== 'N/A' ? movie.year : '', movie.genres?.[0]]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const profileMenuProps = {
     currentUser,
     profiles,
@@ -21607,18 +21828,48 @@ function DesktopNav({
             </a>
 
             {/* Search icon */}
-            <a
-              href="#search"
-              className={`netflix-sidebar-btn ${active === 'Search' ? 'active' : ''}`}
-              onClick={(e) => {
-                e.preventDefault()
-                onSearch()
-              }}
-              title="Search"
-              aria-label="Search"
-            >
-              <Search size={22} strokeWidth={2.2} />
-            </a>
+            <div className={`netflix-nav-search-anchor${searchOpen ? ' is-open' : ''}`} ref={designMode === 'netflix' ? searchWrapRef : undefined}>
+              <button
+                type="button"
+                className={`netflix-sidebar-btn ${active === 'Search' || searchOpen ? 'active' : ''}`}
+                onClick={handleToggleSearch}
+                title="Search"
+                aria-label="Search"
+                aria-expanded={searchOpen}
+              >
+                {searchOpen ? <X size={20} strokeWidth={2.2} /> : <Search size={22} strokeWidth={2.2} />}
+              </button>
+              {searchOpen && (
+                <div className="netflix-search-popover">
+                  <form className="nav-search-form" onSubmit={handleSearchFormSubmit}>
+                    <Search size={17} className="nav-search-form-icon" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      className="nav-search-input"
+                      value={searchQuery}
+                      onChange={(event) => onSearchQueryChange?.(event.target.value)}
+                      placeholder="Search anime, dramas..."
+                      aria-label="Search titles"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className="nav-search-inline-clear"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          onSearchClear?.()
+                          searchInputRef.current?.focus()
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </form>
+                  {renderSearchDropdown('netflix')}
+                </div>
+              )}
+            </div>
 
             {/* Library (Plus) icon */}
             <a
@@ -21711,18 +21962,54 @@ function DesktopNav({
             >
               A/D
             </a>
-            <a
-              href="#search"
-              className="apple-nav-icon-btn"
-              title="Search"
-              aria-label="Search"
-              onClick={(e) => {
-                e.preventDefault()
-                onSearch()
-              }}
+            <div
+              className={`apple-nav-search-wrap${searchOpen ? ' is-expanded' : ''}`}
+              ref={searchWrapRef}
             >
-              <Search size={18} />
-            </a>
+              <form
+                className="apple-nav-search-form"
+                onSubmit={handleSearchFormSubmit}
+              >
+                <button
+                  type="button"
+                  className="apple-nav-icon-btn apple-nav-search-trigger"
+                  title="Search"
+                  aria-label="Search"
+                  aria-expanded={searchOpen}
+                  onClick={handleToggleSearch}
+                >
+                  <Search size={18} />
+                </button>
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="apple-nav-search-input"
+                  value={searchQuery}
+                  onChange={(event) => onSearchQueryChange?.(event.target.value)}
+                  placeholder="Search movies, TV, anime..."
+                  aria-label="Search movies, TV, anime..."
+                  tabIndex={searchOpen ? 0 : -1}
+                />
+                {searchOpen && (
+                  <button
+                    type="button"
+                    className="apple-nav-search-close"
+                    aria-label={searchQuery ? 'Clear search' : 'Close search'}
+                    onClick={() => {
+                      if (searchQuery) {
+                        onSearchClear?.()
+                        searchInputRef.current?.focus()
+                      } else {
+                        setSearchOpen(false)
+                      }
+                    }}
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </form>
+              {renderSearchDropdown('apple')}
+            </div>
           </div>
           <NotificationBell
             variant="apple"
