@@ -383,13 +383,19 @@ describe('CineSrc server integration', () => {
       streamEpisode: 3,
     }
 
-    expect(buildVidBoltUrl(movie)).toBe('https://vidbolt.pro/movie/27205')
-    expect(buildStreamUrl(movie, 'vidbolt')).toBe('https://vidbolt.pro/movie/27205')
-    expect(buildStreamUrl(tv, 'vidbolt')).toBe('https://vidbolt.pro/tv/1396/2/5')
-    expect(buildStreamUrl(anime, 'vidbolt')).toBe('https://vidbolt.pro/anime/16498/3')
+    expect(buildVidBoltUrl(movie)).toBe('https://vidbolt.xyz/movie/27205')
+    expect(buildStreamUrl(movie, 'vidbolt')).toBe('https://vidbolt.xyz/movie/27205')
+    expect(buildStreamUrl(tv, 'vidbolt')).toBe('https://vidbolt.xyz/tv/1396/2/5')
+    expect(buildStreamUrl(anime, 'vidbolt')).toBe('https://vidbolt.xyz/anime/16498/3')
     expect(
       buildVidBoltUrl({ ...anime, id: 'al-21', anilistId: undefined, streamEpisode: 0 }),
-    ).toBe('https://vidbolt.pro/anime/21/1')
+    ).toBe('https://vidbolt.xyz/anime/21/1')
+    expect(
+      buildVidBoltUrl({ ...movie, id: 'movie-1007757', tmdbId: undefined, streamSeason: 1 }),
+    ).toBe('https://vidbolt.xyz/movie/1007757')
+    expect(
+      buildVidBoltUrl({ ...tv, id: 'tmdb-tv-1399', tmdbId: undefined, streamSeason: 1, streamEpisode: 1 }),
+    ).toBe('https://vidbolt.xyz/tv/1399/1/1')
   })
 
   it('includes EmbedHeaven in streamProviderOptions and builds movie, TV, anime, and legacy IMDb URLs', () => {

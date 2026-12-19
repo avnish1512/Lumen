@@ -1106,33 +1106,36 @@ export function buildVidBoltUrl(movie: Movie): string {
         : undefined)
 
   if ((movie.isAnime || movie.anilistId || movie.id?.startsWith('anilist-') || movie.id?.startsWith('al-')) && anilistId && !isNaN(anilistId)) {
-    return `https://vidbolt.pro/anime/${encodeURIComponent(anilistId)}/${episode}`
+    return `https://vidbolt.xyz/anime/${encodeURIComponent(anilistId)}/${episode}`
   }
 
+  const idMatch = movie.id?.match(/^(?:tmdb-(?:movie|tv)-|movie-|tv-)?(\d+)$/i)
+  const parsedFromId = idMatch ? Number(idMatch[1]) : undefined
   const tmdbId =
     movie.tmdbId ??
-    (movie.id &&
-    !movie.id.startsWith('tt') &&
-    !movie.id.startsWith('anilist-') &&
-    !movie.id.startsWith('al-') &&
-    /^\d+$/.test(movie.id)
-      ? Number(movie.id)
+    (parsedFromId && Number.isFinite(parsedFromId) && parsedFromId > 0
+      ? parsedFromId
       : undefined)
   if (!tmdbId || isNaN(tmdbId)) {
     return ''
   }
 
-  if (
+  const isExplicitMovie =
+    movie.tmdbType === 'movie' ||
+    /^(?:tmdb-)?movie-\d+$/i.test(movie.id || '')
+  const isTv =
     movie.tmdbType === 'tv' ||
     movie.type === 'series' ||
     movie.type === 'Series' ||
-    typeof movie.streamSeason === 'number'
-  ) {
+    /^(?:tmdb-)?tv-\d+$/i.test(movie.id || '') ||
+    (!isExplicitMovie && typeof movie.streamSeason === 'number')
+
+  if (isTv) {
     const season = Math.max(1, movie.streamSeason ?? 1)
-    return `https://vidbolt.pro/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
+    return `https://vidbolt.xyz/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
   }
 
-  return `https://vidbolt.pro/movie/${encodeURIComponent(tmdbId)}`
+  return `https://vidbolt.xyz/movie/${encodeURIComponent(tmdbId)}`
 }
 
 export function buildEmbedHeavenUrl(movie: Movie): string {
