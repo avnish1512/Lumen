@@ -81,8 +81,10 @@ import {
 import { fetchMovieGluTrailers, type TrailerClip } from './movieglu'
 import {
   build2EmbedAnimeUrl,
+  buildEmbedWaveUrl,
   buildStreamUrl,
   defaultStreamProvider,
+  type EmbedWaveServer,
   fetchTmdbHomeRails,
   fetchTmdbMatch,
   fetchTmdbWatchAvailability,
@@ -10835,6 +10837,7 @@ export function WatchScreen({
   const [season, setSeason] = useState(movie.streamSeason ?? 1)
   const [language, setLanguage] = useState<'sub' | 'dub'>(movie.streamLanguage ?? 'sub')
   const [twoEmbedIdType, setTwoEmbedIdType] = useState<'anilist' | 'mal'>('anilist')
+  const [embedWaveBackend, setEmbedWaveBackend] = useState<EmbedWaveServer>('nxsha')
   const [epSearchQuery, setEpSearchQuery] = useState('')
   const streamIframeRef = useRef<HTMLIFrameElement | null>(null)
 
@@ -10843,6 +10846,7 @@ export function WatchScreen({
     setSeason(movie.streamSeason ?? 1)
     setLanguage(movie.streamLanguage ?? 'sub')
     setTwoEmbedIdType('anilist')
+    setEmbedWaveBackend('nxsha')
   }, [movie.id, movie.anilistId, movie.streamEpisode, movie.streamSeason, movie.streamLanguage])
 
 
@@ -10868,8 +10872,8 @@ export function WatchScreen({
     () => ({
       ...movie,
       anilistId: activeWatchAnimeSeason?.anilistId ?? movie.anilistId,
-      streamEpisode: episode,
-      streamSeason: season,
+      streamEpisode: isSeries ? episode : undefined,
+      streamSeason: isSeries ? season : undefined,
       streamLanguage: language,
       embedUrl: isPhubVideo
         ? (resolvedPhubEmbed || movie.embedUrl)
@@ -10879,7 +10883,7 @@ export function WatchScreen({
             ? (selectedPhub4StreamUrl || (phub4Resolving ? undefined : movie.embedUrl))
             : (isJavVideo || isHentai ? movie.embedUrl : undefined),
     }),
-    [movie, activeWatchAnimeSeason?.anilistId, episode, season, language, resolvedPhubEmbed, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
+    [movie, activeWatchAnimeSeason?.anilistId, isSeries, episode, season, language, resolvedPhubEmbed, resolvedAdultEmbedUrl, selectedPhub4StreamUrl, phub4Resolving, isPhubVideo, isJavVideo, isAdultEmbedVideo, isPhub4Video, isHentai],
   )
 
   // Playback position resume & sync
@@ -11068,8 +11072,13 @@ export function WatchScreen({
     () =>
       activeProviderId === '2embed'
         ? build2EmbedAnimeUrl(streamMovie, { preferMal: twoEmbedIdType === 'mal' })
-        : buildStreamUrl(streamMovie, activeProviderId),
-    [streamMovie, activeProviderId, twoEmbedIdType],
+        : activeProviderId === 'embedwave'
+          ? buildEmbedWaveUrl(streamMovie, {
+            server: embedWaveBackend !== 'nxsha' ? embedWaveBackend : undefined,
+            autoplay: true,
+          })
+          : buildStreamUrl(streamMovie, activeProviderId),
+    [streamMovie, activeProviderId, twoEmbedIdType, embedWaveBackend],
   )
 
   const streamUrl = useMemo(
@@ -12083,7 +12092,7 @@ export function WatchScreen({
       ) : streamUrl && !opensExternally ? (
         <iframe
           ref={streamIframeRef}
-          key={`${activeProviderId}-${season}-${episode}-${activeProviderId === '2embed' ? twoEmbedIdType : 'std'}-${resumeSeconds > 0 ? 'resumed' : 'fresh'}`}
+          key={`${activeProviderId}-${season}-${episode}-${activeProviderId === '2embed' ? twoEmbedIdType : activeProviderId === 'embedwave' ? embedWaveBackend : 'std'}-${resumeSeconds > 0 ? 'resumed' : 'fresh'}`}
           className="stream-player"
           src={streamUrl}
           title={`${movie.title} stream`}
@@ -12806,6 +12815,32 @@ export function WatchScreen({
                 onClick={() => setTwoEmbedIdType('mal')}
               >
                 MAL ID
+              </button>
+            </div>
+          )}
+
+          {activeProviderId === 'embedwave' && (
+            <div className="watch-lang-toggle" role="group" aria-label="EmbedWave backend server">
+              <button
+                type="button"
+                className={embedWaveBackend === 'nxsha' ? 'active' : ''}
+                onClick={() => setEmbedWaveBackend('nxsha')}
+              >
+                Multi HD
+              </button>
+              <button
+                type="button"
+                className={embedWaveBackend === 'cinesrc' ? 'active' : ''}
+                onClick={() => setEmbedWaveBackend('cinesrc')}
+              >
+                Cinesrc
+              </button>
+              <button
+                type="button"
+                className={embedWaveBackend === 'videasy' ? 'active' : ''}
+                onClick={() => setEmbedWaveBackend('videasy')}
+              >
+                4K
               </button>
             </div>
           )}

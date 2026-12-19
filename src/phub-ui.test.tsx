@@ -777,4 +777,70 @@ describe('Porn, Indian, Adult tabs, YouTube Home UI, and Account Server Rename',
     expect(page2Cards).toHaveLength(24)
     unmount()
   })
+
+  it('switches EmbedWave backend servers (Multi HD, Cinesrc, 4K) with autoplay and no-referrer on WatchScreen', () => {
+    const movie = {
+      id: 'movie-533535',
+      tmdbId: 533535,
+      tmdbType: 'movie' as const,
+      rank: 1,
+      title: 'Deadpool & Wolverine',
+      logoTitle: 'Deadpool & Wolverine',
+      label: 'Feature Film',
+      type: 'Movie',
+      genres: ['Action'],
+      year: '2024',
+      runtime: '128 min',
+      rating: '8.0',
+      maturity: 'R',
+      progress: 0,
+      hero: '',
+      poster: '',
+      still: '',
+      synopsis: 'Test movie',
+      cast: [],
+      director: 'Shawn Levy',
+      awards: 'N/A',
+      boxOffice: 'N/A',
+      ratings: [],
+    }
+
+    const { container, unmount } = render(
+      <WatchScreen
+        movie={movie}
+        relatedMovies={[]}
+        isSaved={false}
+        isLiked={false}
+        streamLoading={false}
+        streamError=""
+        streamProvider="embedwave"
+        streamSandboxEnabled={true}
+        onBack={vi.fn()}
+        onSave={vi.fn()}
+        onToggleLike={vi.fn()}
+        onStartWatching={vi.fn()}
+        onUpdateProgress={vi.fn()}
+        onStreamSandboxChange={vi.fn()}
+        onStreamProviderChange={vi.fn()}
+        currentUserEmail={MAIN_ACCOUNT_EMAIL}
+        currentUser={{ name: 'Admin', email: MAIN_ACCOUNT_EMAIL, avatarColor: 'red' }}
+        disabledServers={[]}
+      />,
+    )
+
+    const iframe = () => container.querySelector('iframe.stream-player') as HTMLIFrameElement
+    expect(iframe()).not.toBeNull()
+    expect(iframe().getAttribute('src')).toBe('https://embedwave.cc/embed/movie/533535?autoplay=1')
+    expect(iframe().getAttribute('referrerpolicy') || iframe().referrerPolicy).toBe('no-referrer')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cinesrc' }))
+    expect(iframe().getAttribute('src')).toBe('https://embedwave.cc/embed/movie/533535?server=cinesrc&autoplay=1')
+
+    fireEvent.click(screen.getByRole('button', { name: '4K' }))
+    expect(iframe().getAttribute('src')).toBe('https://embedwave.cc/embed/movie/533535?server=videasy&autoplay=1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Multi HD' }))
+    expect(iframe().getAttribute('src')).toBe('https://embedwave.cc/embed/movie/533535?autoplay=1')
+    unmount()
+  })
 })

@@ -243,7 +243,7 @@ export const streamProviderOptions: StreamProviderOption[] = [
     id: 'embedwave',
     name: 'EmbedWave',
     logo: 'EW',
-    description: 'Movies & TV · Direct',
+    description: 'Movies & TV · Multi HD / 4K',
   },
   {
     id: 'primesrc',
@@ -779,7 +779,15 @@ export function buildVidSrcBuzzUrl(movie: Movie): string {
   return `https://vidsrc.buzz/embed/movie/${identifier}`
 }
 
-export function buildEmbedWaveUrl(movie: Movie): string {
+export type EmbedWaveServer = 'nxsha' | 'cinesrc' | 'videasy'
+
+export type EmbedWaveOptions = {
+  server?: EmbedWaveServer
+  autoplay?: boolean
+  nobrand?: boolean
+}
+
+export function buildEmbedWaveUrl(movie: Movie, options?: EmbedWaveOptions): string {
   const idMatch = movie.id?.match(/^(?:tmdb-(?:movie|tv)-|movie-|tv-)?(\d+)$/i)
   const parsedFromId = idMatch ? Number(idMatch[1]) : undefined
   const tmdbId =
@@ -791,20 +799,33 @@ export function buildEmbedWaveUrl(movie: Movie): string {
     return ''
   }
 
+  const isExplicitMovie =
+    movie.tmdbType === 'movie' ||
+    /^(?:tmdb-)?movie-\d+$/i.test(movie.id || '')
   const isTv =
     movie.tmdbType === 'tv' ||
     movie.type === 'series' ||
     movie.type === 'Series' ||
-    typeof movie.streamSeason === 'number' ||
-    /^(?:tmdb-)?tv-\d+$/i.test(movie.id || '')
+    /^(?:tmdb-)?tv-\d+$/i.test(movie.id || '') ||
+    (!isExplicitMovie && typeof movie.streamSeason === 'number')
 
-  if (isTv) {
-    const season = Math.max(1, movie.streamSeason ?? 1)
-    const episode = Math.max(1, movie.streamEpisode ?? 1)
-    return `https://embedwave.cc/embed/tv/${tmdbId}/${season}/${episode}`
+  const baseUrl = isTv
+    ? `https://embedwave.cc/embed/tv/${tmdbId}/${Math.max(1, movie.streamSeason ?? 1)}/${Math.max(1, movie.streamEpisode ?? 1)}`
+    : `https://embedwave.cc/embed/movie/${tmdbId}`
+
+  const params = new URLSearchParams()
+  if (options?.server) {
+    params.set('server', options.server)
+  }
+  if (options?.autoplay) {
+    params.set('autoplay', '1')
+  }
+  if (options?.nobrand) {
+    params.set('nobrand', '1')
   }
 
-  return `https://embedwave.cc/embed/movie/${tmdbId}`
+  const query = params.toString()
+  return query ? `${baseUrl}?${query}` : baseUrl
 }
 
 export function buildVidSrcShUrl(movie: Movie): string {

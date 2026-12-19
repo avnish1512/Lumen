@@ -254,4 +254,16 @@ describe('New streaming servers integration (VidCore, AutoEmbed, VSEmbed, VidSrc
     const imdbOnly: Movie = { ...sampleMovie, id: 'tt0137523', tmdbId: undefined }
     expect(buildEmbedWaveUrl(imdbOnly)).toBe('')
   })
+
+  it('supports EmbedWave server, autoplay, and nobrand query parameters', () => {
+    expect(buildEmbedWaveUrl(sampleMovie, { autoplay: true })).toBe(
+      'https://embedwave.cc/embed/movie/359410?autoplay=1',
+    )
+    expect(
+      buildEmbedWaveUrl(sampleMovie, { server: 'cinesrc', autoplay: true }),
+    ).toBe('https://embedwave.cc/embed/movie/359410?server=cinesrc&autoplay=1')
+    expect(
+      buildEmbedWaveUrl(sampleTvShow, { server: 'videasy', autoplay: true, nobrand: true }),
+    ).toBe('https://embedwave.cc/embed/tv/1396/1/1?server=videasy&autoplay=1&nobrand=1')
+  })
 })
